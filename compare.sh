@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Usage: ./compare.sh results/a.json results/b.json [...]   -> results/compare.html (+ markdown on stdout)
+# Optional: OUT=my-report.html ./compare.sh ...
+set -euo pipefail
+cd "$(dirname "$0")"
+OUT=${OUT:-results/compare.html}
+python3 -m quickbench.html "$@" -o "$OUT"
+python3 -m quickbench.report "$@"
