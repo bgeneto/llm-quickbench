@@ -62,6 +62,7 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 | `--long-tokens` | profile | e.g. `--long-tokens 16000,64000`, or `0` to skip long context |
 | `--max-tokens` | `16384` | Answers cut off by this limit count as wrong and are flagged as truncated |
 | `--temperature` | `0` | |
+| `--top-p` | – | Omitted unless given, so the server's (or model's) default applies |
 | `--extra-body` | – | JSON merged into every request, e.g. `'{"top_k":1}'` |
 | `--no-vision` | off | Skip the vision category for text-only endpoints (if images are rejected the category shows n/a and is left out of the overall score) |
 | `--meta KEY=VALUE` | – | Run details shown in the report (repeatable): engine, quant, GPU, server-side sampling… |

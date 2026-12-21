@@ -163,7 +163,7 @@ function renderRuns(){
   $('runs').innerHTML = RUNS.map((r,i) => { const m = r.meta, rp = m.request_params || {}, si = m.server_info || {}, lc = si.llama_cpp || {};
     let host = m.url || ''; try { host = new URL(m.url).host; } catch(_) {}
     const auto = [['Model', m.model], ['Endpoint', host], ['Profile / seed', `${m.profile} / ${m.seed}`],
-      ['Reasoning effort', rp.reasoning_effort ?? m.reasoning_effort], ['Temperature', rp.temperature ?? m.temperature], ['top_p', rp.top_p],
+      ['Reasoning effort', rp.reasoning_effort ?? m.reasoning_effort], ['Temperature', rp.temperature ?? m.temperature], ['top_p', 'top_p' in rp ? (rp.top_p ?? 'server default') : null],
       ['Request seed', rp.seed], ['max_tokens', rp.max_tokens ?? m.max_tokens], ['Concurrency', m.concurrency],
       ['Extra request body', rp.extra_body ? JSON.stringify(rp.extra_body) : null], ['Server build', lc.build_info],
       ['Server slots / context', lc.total_slots ? `${lc.total_slots} × ${lc.n_ctx}` : null], ['Draft n_max', lc.speculative],

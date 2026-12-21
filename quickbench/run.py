@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--effort-mode", default="field", choices=["field", "kwargs", "both"],
                     help="send reasoning_effort as a top-level field, in chat_template_kwargs, or both")
     ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--top-p", type=float, default=None, help="nucleus sampling; omitted by default (server/model default applies)")
     ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--extra-body", default="", help="JSON merged into every request body")
     ap.add_argument("--no-cache-bust", action="store_true",
@@ -50,7 +51,7 @@ def main():
 
 async def run(a, items):
     cl = Client(a.url, a.key, a.model, a.temperature, a.seed, a.max_tokens, a.reasoning_effort or None,
-                a.effort_mode, json.loads(a.extra_body) if a.extra_body else None, cache_bust=not a.no_cache_bust)
+                a.effort_mode, json.loads(a.extra_body) if a.extra_body else None, cache_bust=not a.no_cache_bust, top_p=a.top_p)
     if not cl.model:
         r = await cl.c.get(f"{cl.url}/models", headers=cl.h)
         cl.model = r.json()["data"][0]["id"]
@@ -100,7 +101,10 @@ async def run(a, items):
                 "reasoning_effort": a.reasoning_effort, "temperature": a.temperature, "max_tokens": a.max_tokens,
                 "concurrency": a.concurrency, "wall_s": round(wall, 1), "version": __version__,
                 "date": time.strftime("%Y-%m-%d %H:%M:%S"), "host": platform.node(),
-                "request_params": {"temperature": a.temperature, "top_p": 1.0, "seed": a.seed,
+                # sampling values as actually sent: --extra-body is merged last and can override them
+                "request_params": {"temperature": cl.extra_body.get("temperature", a.temperature),
+                                   "top_p": cl.extra_body.get("top_p", a.top_p),
+                                   "seed": cl.extra_body.get("seed", a.seed),
                                    "max_tokens": a.max_tokens, "reasoning_effort": a.reasoning_effort or None,
                                    "effort_mode": a.effort_mode, "cache_bust": not a.no_cache_bust,
                                    "extra_body": json.loads(a.extra_body) if a.extra_body else None},

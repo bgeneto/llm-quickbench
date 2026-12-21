@@ -9,11 +9,12 @@ from .common import Response
 
 class Client:
     def __init__(self, url, key, model, temperature=0.0, seed=1234, max_tokens=16384,
-                 reasoning_effort=None, effort_mode="field", extra_body=None, timeout=1800, cache_bust=True):
+                 reasoning_effort=None, effort_mode="field", extra_body=None, timeout=1800, cache_bust=True, top_p=None):
         self.url = url.rstrip("/")
         self.h = {"Authorization": f"Bearer {key}"} if key else {}
         self.model = model
         self.temperature, self.seed, self.max_tokens = temperature, seed, max_tokens
+        self.top_p = top_p  # None: omit it and let the server/model default apply
         self.effort, self.effort_mode = reasoning_effort, effort_mode
         self.extra_body = extra_body or {}
         # A per-run tag at the very start of every prompt defeats prefix/prompt caches (server or proxy),
@@ -35,8 +36,10 @@ class Client:
                 m0["content"] = [{"type": "text", "text": self.tag}] + list(m0["content"])
         b = {"model": self.model, "messages": msgs, "stream": True,
              "stream_options": {"include_usage": True},
-             "temperature": self.temperature, "top_p": 1.0, "seed": self.seed,
+             "temperature": self.temperature, "seed": self.seed,
              "max_tokens": item.max_tokens or self.max_tokens}
+        if self.top_p is not None:
+            b["top_p"] = self.top_p
         if self.effort:
             if self.effort_mode in ("field", "both"):
                 b["reasoning_effort"] = self.effort
