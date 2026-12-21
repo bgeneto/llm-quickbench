@@ -6,6 +6,7 @@ import argparse
 import json
 
 from .report import CAT_ORDER
+from .stats import all_pairs, margin, verdict
 
 TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -54,6 +55,10 @@ textarea{width:100%;min-height:54px;font:inherit;font-size:13px;padding:6px 8px;
 
 <h2>Overview</h2><div class="cards" id="cards"></div>
 
+<div id="sigbox" hidden><h2>Is the difference real?</h2>
+<table><thead><tr><th>Pair</th><th class="num">Difference (points)</th><th class="num">p</th><th>Verdict</th></tr></thead><tbody id="sig"></tbody></table>
+<div class="note">The ± margin (95%) and the p-value cover which items were drawn, not differences between servers or settings. Difference = first run minus second, on the overall score.</div></div>
+
 <h2>Run details</h2>
 <div class="toolbar"><span class="mut" style="font-size:12.5px">Values in <b>Your details</b> and <b>Notes</b> are editable: click to edit. Edits are kept in this browser.</span>
 <button class="btn pri" id="dlhtml">Download edited report</button><button class="btn" id="reset">Discard edits</button></div>
@@ -61,7 +66,7 @@ textarea{width:100%;min-height:54px;font:inherit;font-size:13px;padding:6px 8px;
 
 <h2>Quality by category</h2>
 <table><thead><tr><th>Category</th><th>Score (partial credit) per run</th><th class="num">Strict pass</th><th class="num">Items</th></tr></thead><tbody id="cats"></tbody></table>
-<div class="note">Score = mean partial credit (0–100). Overall = average of the categories, each weighted equally. Strict pass = share of items fully correct.</div>
+<div class="note">Score = mean partial credit (0–100). Overall = average of the categories, each weighted equally. Strict pass = share of items fully correct. In the <code>hard</code> profile items count only when fully correct, except <code>policy</code>, which scores each of its 8 cases.</div>
 
 <h2>Speed and efficiency</h2>
 <table><thead id="perfh"></thead><tbody id="perf"></tbody></table>
@@ -81,6 +86,7 @@ textarea{width:100%;min-height:54px;font:inherit;font-size:13px;padding:6px 8px;
 <script>
 const RUNS = JSON.parse(document.getElementById('data').textContent);
 const ORDER = __ORDER__;
+const STATS = __STATS__;
 const COLORS = ['#3b5bdb','#e8590c','#2b8a3e','#ae3ec9','#0c8599','#c2255c'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -94,13 +100,21 @@ $('chips').innerHTML = RUNS.map((r,i) => `<span class="chip"><span class="dot" s
 // cards
 $('cards').innerHTML = RUNS.map((r,i) => { const s = r.summary; return `<div class="card">
  <h3><span class="dot" style="background:${COLORS[i%6]}"></span>${esc(r.meta.name)}</h3><div class="model">${esc(r.meta.model)}</div>
- <div class="big">${fmt(s.overall_score)}<small> / 100</small></div>
+ <div class="big">${fmt(s.overall_score)}<small>${STATS.margins[i] != null ? ' ± ' + STATS.margins[i].toFixed(1) : ''} / 100</small></div>
  <div class="kv"><span>Strict pass</span><span>${fmt(s.overall_pass_rate)}%</span>
  <span>Wall time</span><span>${fmt(s.wall_s/60)} min</span>
  <span>Output tokens</span><span>${fmt(s.completion_tokens_total)}</span>
  <span>Decode speed (median)</span><span>${fmt(s.decode_tps_median)} tok/s</span>
  <span>Response time (median)</span><span>${fmt(s.total_s_median,2)} s</span>
  <span>Errors / truncated</span><span>${s.errors} / ${s.truncated}</span></div></div>`; }).join('');
+
+// is the difference real?
+const dot = i => `<span class="dot" style="background:${COLORS[i%6]}"></span>`;
+const fmtP = p => p < 0.001 ? '<0.001' : p.toFixed(3);
+$('sigbox').hidden = RUNS.length < 2;
+$('sig').innerHTML = STATS.pairs.map(q => { const lab = `${dot(q.a)} ${esc(RUNS[q.a].meta.name)} vs ${dot(q.b)} ${esc(RUNS[q.b].meta.name)}`;
+  if (!q.comparable) return `<tr><td>${lab}</td><td class="num">–</td><td class="num">–</td><td><span class="pill bad">${esc(q.verdict)}</span></td></tr>`;
+  return `<tr><td>${lab}</td><td class="num">${q.diff > 0 ? '+' : ''}${q.diff.toFixed(1)}</td><td class="num">${fmtP(q.p)}</td><td><span class="pill ${q.clear ? 'ok' : 'part'}">${esc(q.verdict)}</span></td></tr>`; }).join('');
 
 // categories
 const cats = ORDER.filter(c => RUNS.some(r => r.summary.categories[c]));
@@ -191,7 +205,7 @@ $('reset').addEventListener('click', () => { if (!confirm('Discard all edits mad
 $('dlhtml').addEventListener('click', () => {
   const doc = document.documentElement.cloneNode(true);
   doc.querySelector('#data').textContent = JSON.stringify(RUNS).replace(/<\//g, '<\\/');
-  ['runs','cards','cats','perf','perfh','items','itemh','chips'].forEach(id => { const el = doc.querySelector('#'+id); if (el) el.innerHTML = ''; });
+  ['runs','cards','sig','cats','perf','perfh','items','itemh','chips'].forEach(id => { const el = doc.querySelector('#'+id); if (el) el.innerHTML = ''; });
   doc.querySelectorAll('#fcat option:not(:first-child)').forEach(o => o.remove());
   const blob = new Blob(['<!doctype html>\n' + doc.outerHTML], {type: 'text/html'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -202,11 +216,20 @@ renderRuns();
 """
 
 
+def _stats(runs):
+    pairs = []
+    for i, j, res in all_pairs(runs):
+        res = dict(res, a=i, b=j, verdict=verdict(res))
+        pairs.append(res)
+    return {"margins": [margin(r) for r in runs], "pairs": pairs}
+
+
 def render_html(runs):
     data = json.dumps(runs, default=str).replace("</", "<\\/")
+    stats = json.dumps(_stats(runs)).replace("</", "<\\/")
     title = " vs ".join(r["meta"]["name"] for r in runs)
-    return (TEMPLATE.replace("__DATA__", data).replace("__ORDER__", json.dumps(CAT_ORDER))
-            .replace("__TITLE__", title))
+    return (TEMPLATE.replace("__ORDER__", json.dumps(CAT_ORDER)).replace("__STATS__", stats)
+            .replace("__TITLE__", title).replace("__DATA__", data))
 
 
 def main():

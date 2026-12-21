@@ -11,10 +11,15 @@ def R(content="", tool_calls=None):
 
 bad = 0
 items = build("standard", 2027, long_tokens=[4000]) + build("quick", 7)
+for seed in (2027, 1, 2, 3, 4, 5):
+    items += build("hard", seed)
 for it in items:
     e, c = it.expected, it.category
     good = None
-    if c in ("math", "science", "logic"):
+    wrong = R("ANSWER: 123456789")
+    if "oracle" in it.extra:                    # hard generators ship a right and an almost-right answer
+        good, wrong = (R("", a) if c == "tools" else R(a) for a in (it.extra["oracle"], it.extra["near_miss"]))
+    elif c in ("math", "science", "logic"):
         good = R(f"work...\nANSWER: {e}")
     elif c == "state":
         good = R("ANSWER: " + (json.dumps(e) if isinstance(e, (list, dict)) else str(e)))
@@ -38,8 +43,9 @@ for it in items:
     if good is None:
         continue
     g = it.check(good)
-    w = it.check(R("ANSWER: 123456789"))
-    if not g.passed or w.passed:
+    w = it.check(wrong)
+    empty = it.check(R(""))                     # an empty reply must fail without raising
+    if not g.passed or w.passed or empty.passed:
         bad += 1
         print("FAIL", it.id, g, w)
 print(f"{len(items)} items built; oracle failures: {bad}")

@@ -69,17 +69,19 @@ async def run(a, items):
     async def one(it):
         async with sem:
             rec = {"id": it.id, "category": it.category, "expected": it.expected, "level": it.extra.get("level"),
-                   "prompt": _clip("\n\n".join(f"[{m['role']}] {_text(m['content'])}" for m in it.messages), 4000)}
+                   "prompt": _clip("\n\n".join(f"[{m['role']}] {_text(m['content'])}" for m in it.messages), 6000)}
             img = _image(it.messages)
             if img:
                 rec["image"] = img
             try:
                 resp, m = await cl.run(it)
                 res = it.check(resp)
+                if it.extra.get("strict"):
+                    res.score = float(res.passed)
                 if m["finish_reason"] == "length":
                     res.detail = "TRUNCATED (max_tokens); " + res.detail
                 rec.update(score=round(res.score, 4), passed=res.passed, detail=res.detail, metrics=m,
-                           answer=_clip(resp.text, 4000), reasoning=_clip(resp.reasoning, 3000),
+                           answer=_clip(resp.text, 6000), reasoning=_clip(resp.reasoning, 3000),
                            tool_calls=resp.tool_calls)
             except Exception as e:
                 rec.update(score=0.0, passed=False, detail=f"ERROR {e!r}"[:400], metrics={})
