@@ -82,6 +82,13 @@ def parse_number(s: str | None):
         return None
 
 
+def fmt_num(v):
+    """Display a parsed number without a spurious trailing '.0' (35.0 -> 35)."""
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+        return int(v)
+    return v
+
+
 def extract_json(text: str):
     """First JSON object/array in the text (fenced or bare)."""
     t = text or ""

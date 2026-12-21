@@ -1,5 +1,5 @@
 """Long-context retrieval with reasoning: multi-hop variable chains and multi-needle aggregation in synthetic filler."""
-from ..common import Item, Result, extract_json, fake_name, final_answer, parse_number
+from ..common import Item, Result, extract_json, fake_name, final_answer, parse_number, fmt_num
 
 SUBJ = ["The archive clerk", "A delivery drone", "The night guard", "An old ferry", "The orchard keeper", "A courier",
         "The council", "The tram driver", "A river barge", "The librarian"]
@@ -51,7 +51,7 @@ def generate(rng, n, tokens=16000, level=2):
             def check(resp, ans=ans):
                 v = parse_number(final_answer(resp.text))
                 ok = v is not None and float(v) == ans
-                return Result(1.0 if ok else 0.0, ok, f"got {v}, want {ans}")
+                return Result(1.0 if ok else 0.0, ok, f"got {fmt_num(v)}, want {ans}")
         else:
             proj = fake_name(rng).upper()
             other = [fake_name(rng).upper() for _ in range(3)]

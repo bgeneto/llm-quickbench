@@ -1,7 +1,7 @@
 """Quantitative physics/chemistry problems with randomized values (1% tolerance)."""
 import math
 
-from ..common import Item, Result, final_answer, parse_number
+from ..common import Item, Result, final_answer, parse_number, fmt_num
 
 G = 9.81
 
@@ -108,7 +108,7 @@ def generate(rng, n, level=2):
         def check(resp, ans=ans):
             v = parse_number(final_answer(resp.text))
             ok = v is not None and abs(float(v) - ans) <= 0.01 * abs(ans) + 1e-9
-            return Result(1.0 if ok else 0.0, ok, f"got {v}, want {ans:.4g}")
+            return Result(1.0 if ok else 0.0, ok, f"got {fmt_num(v)}, want {ans:.4g}")
 
         items.append(Item(f"science-{i:02d}", "science", [{"role": "user", "content": prompt}], check,
                           expected=round(ans, 4)))
