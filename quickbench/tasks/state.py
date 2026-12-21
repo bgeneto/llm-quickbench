@@ -1,5 +1,5 @@
 """State tracking: follow a long sequence of operations on stacks or registers."""
-from ..common import Item, Result, extract_json, final_answer, parse_number
+from ..common import Item, Result, extract_json, final_answer, parse_number, fmt_num
 
 ITEMS = ["lemon", "brick", "violin", "acorn", "ticket", "spoon", "marble", "kite", "candle", "button", "feather", "key"]
 
@@ -109,6 +109,6 @@ def generate(rng, n, level=2):
             def check(resp, exp=exp):
                 v = parse_number(final_answer(resp.text))
                 ok = v is not None and float(v) == exp
-                return Result(1.0 if ok else 0.0, ok, f"got {v}, want {exp}")
+                return Result(1.0 if ok else 0.0, ok, f"got {fmt_num(v)}, want {exp}")
         items.append(Item(f"state-{i:02d}", "state", [{"role": "user", "content": prompt}], check, expected=exp))
     return items

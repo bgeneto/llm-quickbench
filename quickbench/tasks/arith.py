@@ -1,7 +1,7 @@
 """Multi-step word problems with two interacting quantities and exact answers."""
 from fractions import Fraction
 
-from ..common import Item, Result, fake_name, final_answer, parse_number
+from ..common import Item, Result, fake_name, final_answer, parse_number, fmt_num
 
 GOODS = [("coffee", "kg", "bags"), ("rice", "kg", "sacks"), ("cement", "kg", "bags"), ("olive oil", "liters", "cans"),
          ("paint", "liters", "buckets"), ("seeds", "grams", "packets")]
@@ -102,7 +102,7 @@ def generate(rng, n, level=2):
         def check(resp, ans=ans):
             v = parse_number(final_answer(resp.text))
             ok = v is not None and abs(float(v) - float(ans)) < 1e-6
-            return Result(1.0 if ok else 0.0, ok, f"got {v}, want {ans}")
+            return Result(1.0 if ok else 0.0, ok, f"got {fmt_num(v)}, want {ans}")
 
         items.append(Item(f"arith-{i:02d}", "math", [{"role": "user", "content": prompt}], check, expected=int(ans)))
     return items
