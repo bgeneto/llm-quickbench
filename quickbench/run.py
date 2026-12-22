@@ -4,13 +4,13 @@ import asyncio
 import json
 import os
 import platform
-import statistics as st
 import sys
 import time
 
 from . import __version__
 from .client import Client
 from .report import render_run
+from .stats import summarize
 from .suite import PROFILES, build
 
 
@@ -166,54 +166,6 @@ def _image(messages):
 def _clip(t, n):
     t = t or ""
     return t if len(t) <= n else t[: n // 2] + f"\n\n[... {len(t) - n} characters omitted ...]\n\n" + t[-n // 2:]
-
-
-def _med(xs):
-    xs = [x for x in xs if x is not None]
-    return round(st.median(xs), 2) if xs else None
-
-
-def summarize(records, wall):
-    cats = {}
-    for r in records:
-        cats.setdefault(r["category"], []).append(r)
-    per_cat = {}
-    for c, rs in cats.items():
-        if all(x.get("unsupported") for x in rs):
-            per_cat[c] = {"score": None, "pass_rate": None, "n": len(rs), "unsupported": True}
-        else:
-            per_cat[c] = {"score": round(100 * st.mean(x["score"] for x in rs), 1),
-                          "pass_rate": round(100 * st.mean(1.0 if x["passed"] else 0.0 for x in rs), 1),
-                          "n": len(rs)}
-    scored = [v["score"] for v in per_cat.values() if v["score"] is not None]
-    records = [r for r in records if not r.get("unsupported")]
-    ms = [r["metrics"] for r in records if r.get("metrics")]
-    short = [r["metrics"] for r in records if r.get("metrics") and r["category"] != "long_context"]
-    longs = [r["metrics"] for r in records if r.get("metrics") and r["category"] == "long_context"]
-    comp = sum(m.get("completion_tokens") or 0 for m in ms)
-    n_pass = sum(1 for r in records if r["passed"])
-    return {
-        "overall_score": round(st.mean(scored), 1),   # macro average over (supported) categories
-        "overall_pass_rate": round(100 * n_pass / len(records), 1),
-        "categories": per_cat,
-        "wall_s": round(wall, 1),
-        "items": len(records),
-        "errors": sum(1 for r in records if str(r.get("detail", "")).startswith("ERROR")),
-        "truncated": sum(1 for m in ms if m.get("finish_reason") == "length"),
-        "completion_tokens_total": comp,
-        "reasoning_tokens_total": sum(m.get("reasoning_tokens") or 0 for m in ms),
-        "tokens_per_item_median": _med([m.get("completion_tokens") for m in ms]),
-        "tokens_per_passed_item": round(comp / n_pass) if n_pass else None,
-        "ttft_s_median": _med([m.get("ttft_s") for m in short]),
-        "ttfa_s_median": _med([m.get("ttfa_s") for m in short]),
-        "total_s_median": _med([m.get("total_s") for m in short]),
-        "decode_tps_median": _med([m.get("decode_tps") for m in short]),
-        "decode_tps_mean_weighted": round(sum(m["completion_tokens"] for m in short if m.get("decode_tps"))
-                                          / max(1e-9, sum(m["completion_tokens"] / m["decode_tps"] for m in short if m.get("decode_tps"))), 1),
-        "prefill_tps_long": _med([m.get("prefill_tps") for m in longs]),
-        "ttft_s_long": _med([m.get("ttft_s") for m in longs]),
-
-    }
 
 
 if __name__ == "__main__":
