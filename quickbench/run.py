@@ -26,7 +26,7 @@ def main():
     ap.add_argument("--no-vision", action="store_true", help="skip the vision category (text-only endpoints)")
     ap.add_argument("--long-tokens", default=None, help="override long-context sizes, e.g. 16000,64000 (or 0 to skip)")
     ap.add_argument("--concurrency", type=int, default=1, help=">1 is faster but timings are then shared-GPU numbers")
-    ap.add_argument("--reasoning-effort", default="medium", help="low|medium|high|xhigh|none, or '' to omit")
+    ap.add_argument("--reasoning-effort", default="medium", help="low|medium|high|xhigh|max|none, or '' to omit; for hard, the highest the model accepts")
     ap.add_argument("--effort-mode", default="field", choices=["field", "kwargs", "both"],
                     help="send reasoning_effort as a top-level field, in chat_template_kwargs, or both")
     ap.add_argument("--temperature", type=float, default=0.0)

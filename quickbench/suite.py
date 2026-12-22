@@ -66,5 +66,7 @@ def build(profile="quick", seed=2027, categories=None, long_tokens=None, skip=()
                 it.id = f"{prefix}-L{lvl}-{j:02d}"
                 it.extra["level"] = lvl
                 it.extra["strict"] = profile in STRICT_PROFILES
+                if it.extra["strict"]:
+                    it.max_tokens = None    # follow --max-tokens: long reasoning needs more than text_ops' own cap
             items += got
     return items
