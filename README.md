@@ -56,7 +56,7 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 | Flag | Default | Notes |
 |---|---|---|
 | `--profile` | `quick` | `smoke` (17 easy items, ~2 min) · `quick` (67 items, weighted to the hard levels) · `standard` (134 items, adds a 96K-token test) · `hard` (30 items, seven categories, strict grading; see below) |
-| `--reasoning-effort` | `medium` | `low` / `medium` / `high` / `xhigh` / `none`, or `''` to send nothing. Compare models at the same effort. |
+| `--reasoning-effort` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` / `none`, or `''` to send nothing. Compare models at the same effort; for `hard`, use the highest one each model accepts. |
 | `--effort-mode` | `field` | Send it as top-level `reasoning_effort`, in `chat_template_kwargs`, or `both` (llama.cpp accepts both; some proxies reject `both`) |
 | `--seed` | `2027` | Same seed = same tasks for every model. New seed = fresh, never-seen tasks. |
 | `--concurrency` | `1` | Higher is faster, but per-request timings then reflect a shared GPU |
@@ -75,13 +75,15 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 On `quick`, strong models get most items right and their scores bunch together. `hard` keeps only categories meant to tell them apart (`policy`, `regex`, `code`, `instruction`, `tools`, `state`, `text_ops`) at their highest level:
 
 ```bash
-./run.sh --profile hard --url http://localhost:8080/v1 --key YOUR_KEY --model my-model --name my-model-hard
+./run.sh --profile hard --url http://localhost:8080/v1 --key YOUR_KEY --model my-model --name my-model-hard \
+         --reasoning-effort xhigh --max-tokens 65536
 ```
 
+- **Use the highest reasoning effort the model accepts** (`high`, `xhigh` or `max`), and raise `--max-tokens` with it. At the highest effort, some models need more than the default 16,384 tokens for over a quarter of the answers, which would be cut off.
 - Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
 - **Runs made before version 0.3.0 are not comparable with newer ones.** `policy`, `tools` and `state` were replaced by harder items, and `policy` lost its partial credit. The report refuses to compare or pool the two.
 - The profile is short, so its margin of error is wide (roughly ±11 to ±17 points on version 0.2.0). One run is enough for large gaps; for close models, run the same four seeds on both and pool them. [What the first real runs taught us](docs/hard-profile-findings.md) shows how, along with what each category separates and the pitfalls to avoid.
-- Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
+- Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included). Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
 - Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default). When this probably happened, the report shows how many items it hit, right below *Truncated*, and marks them in the HTML. The sign is two or more items of a run that stopped normally with exactly the same, highest number of reasoning tokens, so a single one goes unnoticed. A dash means the server does not report reasoning tokens (llama.cpp, for example).
 
 To pool seeds, run each seed with `--seed` and its own `--name`, then give each model's files to `--pool`:
