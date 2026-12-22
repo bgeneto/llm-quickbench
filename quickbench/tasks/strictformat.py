@@ -575,6 +575,5 @@ def generate(rng, n, level=5):
 
         items.append(Item(f"ifeval-{i:02d}", "instruction", [{"role": "user", "content": prompt}], check,
                           expected={"rules": tags, "example": witness},
-                          extra={"oracle": witness, "near_miss": near},
-                          max_tokens=8192))
+                          extra={"oracle": witness, "near_miss": near}))
     return items

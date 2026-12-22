@@ -780,6 +780,6 @@ def generate(rng, n, level=5):
             return run_tests(resp.text, tests)
 
         items.append(Item(f"code-{i:02d}", "code", [{"role": "user", "content": prompt}], check,
-                          expected=f"{len(tests)} hidden tests", max_tokens=8192,
+                          expected=f"{len(tests)} hidden tests",
                           extra={"oracle": oracle, "near_miss": near}))
     return items

@@ -80,7 +80,8 @@ On `quick`, strong models get most items right and their scores bunch together. 
 
 - Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
 - The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). It is meant for large gaps; for close calls, repeat with another `--seed`.
-- Every new item is capped at 8,192 output tokens (reasoning included), so a model that gets lost costs little time. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
+- Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
+- Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default).
 
 ## Margin of error
 

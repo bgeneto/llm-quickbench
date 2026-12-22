@@ -412,6 +412,5 @@ def generate(rng, n, level=5):
         wrong[j] = exp[j] + rng.choice([1, -1, 5, 10]) if exp[j] != "REFUSED" else 0
         items.append(Item(f"policy-{i:02d}", "policy", [{"role": "user", "content": _render(cfg, cases)}],
                           lambda resp, exp=exp: _check(resp, exp), expected=exp,
-                          extra={"oracle": f"ANSWER: {json.dumps(exp)}", "near_miss": f"ANSWER: {json.dumps(wrong)}"},
-                          max_tokens=8192))
+                          extra={"oracle": f"ANSWER: {json.dumps(exp)}", "near_miss": f"ANSWER: {json.dumps(wrong)}"}))
     return items

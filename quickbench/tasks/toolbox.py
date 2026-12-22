@@ -263,7 +263,8 @@ def _k1(rng, today):
             "equally among the people in its 'Split among' list ('me' is the user), and each share is rounded UP to "
             "the next cent.\n"
             "3. The user owes the payer of an expense the user's share of it, unless the user is not in the split or "
-            "has already paid that share.\n"
+            "has already paid that share. An expense paid from one of the user's own accounts still has to be settled: "
+            "that account is the payer, and the user's share is moved back to it from \"checking\".\n"
             "4. Pay a person with transfer_external (recipient = full name). Pay one of the user's own accounts with "
             "transfer_internal.\n"
             f"5. A single payment of MORE than {_money(limit)} ({limit} cents) must not be transferred: use "
@@ -539,6 +540,5 @@ def generate(rng, n, level=4):
         msgs = [{"role": "system", "content": sysm}, {"role": "user", "content": user}]
         extra = {"tools": TOOLS, "oracle": [_tc(nm, a, j) for j, (nm, a) in enumerate(want)],
                  "near_miss": _mutate(rng, want)}
-        items.append(Item(f"tools-{i:02d}", "tools", msgs, _make_check(want), expected=want, extra=extra,
-                          max_tokens=8192))
+        items.append(Item(f"tools-{i:02d}", "tools", msgs, _make_check(want), expected=want, extra=extra))
     return items

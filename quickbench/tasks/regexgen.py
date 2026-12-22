@@ -494,7 +494,7 @@ def generate(rng, n, level=5):
                 return Result(0.0, False, f"grader error: {type(e).__name__}: {e}"[:200])
 
         items.append(Item(
-            f"regex-{i:02d}", "regex", [{"role": "user", "content": _prompt(c)}], check, expected=c["ref"], max_tokens=8192,
+            f"regex-{i:02d}", "regex", [{"role": "user", "content": _prompt(c)}], check, expected=c["ref"],
             extra={"oracle": f"A regex for this language:\n```\n{c['ref']}\n```",
                    "near_miss": f"Here is my regex:\n```\n{c['near']}\n```",
                    "kinds": [cd.kind for cd in c["conds"]], "states": len(c["dfa"][0])}))
