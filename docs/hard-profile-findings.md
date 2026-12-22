@@ -8,7 +8,7 @@ Measured on 2026-12-21 and 2026-12-22 with quickbench 0.2.0: three models, 30 it
 
 - **`hard` separates models that tie on `quick`, but close models need several seeds.** One run is enough for a gap of about 30 points. A gap of about 13 points needed four seeds.
 - **Each category separates at a different level.** `instruction` and `text_ops` separate the strongest model from the other two, `state` and `code` separate the two mid-level models, and `policy` and `tools` separate almost nothing yet.
-- **Server behavior can look like model quality.** A server that ends the reasoning early can lower the score, and the report does not flag it.
+- **Server behavior can look like model quality.** A server that ends the reasoning early can lower the score. The report now flags the likely cases.
 - **Temperature 0 made one model loop, but the ranking held.** With the recommended sampling the loops disappeared and the order of the models stayed the same.
 
 ## Results at temperature 0
@@ -67,7 +67,7 @@ The difference is 12.7 points and clear (p = 0.010; 36 items differ, 26 of them 
 
 The new items were first capped at 8,192 output tokens. Strata reserves a quarter of `max_tokens` for the answer and closes the reasoning at 75%, with the sentence "I have thought about this long enough; time to give my answer." In the first Qwen4 run this hit 10 of 30 items, 8 of which failed, while the report showed 0 truncated, because the server reports a normal stop.
 
-The items now follow `--max-tokens` (16,384 by default), which moves the limit to 12,288 reasoning tokens. It still affected 15 of Qwen4's 120 items. To check a run, look for many items with exactly the same number of reasoning tokens.
+The items now follow `--max-tokens` (16,384 by default), which moves the limit to 12,288 reasoning tokens. It still affected 15 of Qwen4's 120 items. All of them stopped at exactly the same number of reasoning tokens, and that is how the report now finds them: see *Reasoning probably ended by the server*, below *Truncated*. The [README](../README.md#the-hard-profile) explains what it can miss.
 
 ### Ambiguous wording
 
@@ -112,21 +112,14 @@ Qwen4 (c) decodes twice as fast as Glimmer but writes twice as many tokens, so a
 1. Pick the seeds first, for example four, and use the same ones for both models. Do not stop when the result looks good.
 2. Use the same `--reasoning-effort` and `--max-tokens`, and record engine and quantization with `--meta`.
 3. Run each seed: `./run.sh --profile hard --seed 11 --name my-model-s11 …`
-4. Pool the seeds. The HTML report compares runs of one seed only, so for now this takes a few lines, run from the repository root:
+4. Pool the seeds:
 
-```python
-import json
-from quickbench.stats import compare_pair, margin
-
-def pool(files):
-    runs = [json.load(open(f)) for f in files]
-    return {"meta": {"profile": "hard", "seed": "pooled"},
-            "items": [dict(x, id=f"{r['meta']['seed']}/{x['id']}") for r in runs for x in r["items"]]}
-
-a = pool([f"results/model-a-s{s}.json" for s in (4242, 11, 12, 13)])
-b = pool([f"results/model-b-s{s}.json" for s in (4242, 11, 12, 13)])
-print(margin(a), margin(b), compare_pair(a, b))
+```bash
+./compare.sh --pool Model-A results/model-a-s{4242,11,12,13}.json \
+             --pool Model-B results/model-b-s{4242,11,12,13}.json
 ```
+
+The report shows each pooled score with its margin, the score per seed, and the paired comparison over the seeds both models have.
 
 Four seeds take 40 to 70 minutes per model and bring the margin down from about ±15 to about ±7 points.
 
@@ -143,13 +136,12 @@ Three categories got new items: `policy` and `tools`, which separated almost not
 - **`policy`:** the new rules are mostly of the kind that broke models: a rule that suspends or changes another one. In the seven Qwen4 runs, 3 of the 20 cases decided by a weekday suspension were wrong, against 1 of the other 204. (Several runs share a seed, so these cases are not independent.) An item now holds about 3.4 such decisions on average, up from 0.7. Every item also has a few cases that need two or more of these rules at once.
 - **Linked cases:** each refusal adds a violation to the customer's record, which can change that customer's later cases. One early error can therefore spoil several answers, so partial credit would count the same error more than once. This is why all 8 outcomes must be right.
 - **`tools`:** each request now has follow-up calls that only the policy and the data reveal: reminders for moved meetings, for approvals, for early flights and for items out of stock. The scheduling policy also says explicitly that 17:00 is in the user's time zone, because Glimmer had read it as the time zone of the request.
-- **Item ids:** the three categories moved up one level (`policy-L6`, `tools-L5`, `state-L5`), so old and new items are never paired by mistake.
+- **Item ids:** the three categories moved up one level (`policy-L6`, `tools-L5`, `state-L5`), so old and new items are never paired by mistake. The report also refuses to compare or pool `hard` runs from before 0.3.0 with newer ones.
 
 **These items have not been run on any of the models above yet.** They were built to separate mid-level models; whether they do is still to be measured. What has been checked is the text: separate programs, written from the prompts alone without access to the generator, reached the reference answer in all 400 regulations and all 800 tool requests they were given. Writing them also exposed one sentence with two readings (whether a discontinued item counts towards a supplier's total), which was fixed.
 
 ## Open points
 
 - The new `policy`, `tools` and `state` items need calibration: the same models and seeds as above, reading the failures of at least one good model first. If `policy` turns out too long for servers that end the reasoning early, reduce the cases before the rules.
-- The report could pool several seeds by itself, and flag items whose reasoning was ended by the server.
 - DeepSeek is close to the ceiling (96.4), so `hard` may not separate two excellent models.
 - Only three models were tested, all at `medium` effort.
