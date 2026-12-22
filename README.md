@@ -15,19 +15,19 @@ A fast benchmark for comparing local (open-weights) LLMs served behind an OpenAI
 | `instruction` | Write text under 3–6 simultaneous format rules (bullet count, word range, forbidden words, exact word counts, lowercase, paragraphs separated by `***`, Portuguese, …); in `hard`, a 4–6 line text with exact words per line, an acrostic and a forbidden letter | Each rule checked by code; partial credit per rule |
 | `math` | Multi-step word problem: two depots exchanging stock over 4–15 days (percentages, fractions, transfers, conditional events) | Exact integer |
 | `logic` | Zebra-style deduction, 4–6 houses × 2–4 attributes, generated with a provably unique solution; the hardest level asks a chained question ("what does the cat owner drink?") | Exact word |
-| `policy` | Apply an invented regulation of 11–12 interacting rules (exceptions, exceptions to exceptions, a fixed computation order) to 8 cases · `hard` only | Exact value per case; score = share of right cases |
-| `state` | Track 10–45 operations on four stacks (hardest level: report all four stacks), or on registers with conditionals | Exact final lists / integer |
+| `policy` | Apply an invented regulation of 16 interacting rules (exceptions, rules that suspend or change other rules, a fixed computation order) to 8 linked cases, where a refusal changes the customer's record for later cases · `hard` only | Exact value per case; all 8 must be right |
+| `state` | Track 10–46 operations on four stacks (hardest levels: report all four stacks), or on registers with conditionals; in `hard`, stacks only | Exact final lists / integer |
 | `code` | Write `solve(xs)` implementing a random 2–5 step list pipeline; in `hard`, an interpreter for an invented mini-language with unusual rules | 25–40 hidden tests run in a subprocess |
 | `regex` | Write one regular expression, without lookaround or backreferences, for a language defined by two conditions · `hard` only | Checked against every string up to 11 letters (7 for three-letter alphabets) |
 | `extraction` | Pull fields out of a messy e-mail + invoice (pt-BR) with a cancelled old invoice, a cancelled line item, a credit to deduct, and a total that must be computed | Field-by-field exact match |
-| `tools` | Pick tools and fill arguments that need date math (time zones, "last Friday of next month"), unit conversion, two or three parallel calls, a look-alike decoy tool; also knowing when *not* to call a tool; in `hard`, ~20 look-alike tools and calls that follow from a policy and data tables | Tool names + argument values |
+| `tools` | Pick tools and fill arguments that need date math (time zones, "last Friday of next month"), unit conversion, two or three parallel calls, a look-alike decoy tool; also knowing when *not* to call a tool; in `hard`, ~20 look-alike tools and requests that need 3–8 calls, some of them conditional follow-ups that only the policy and the data reveal | Tool names + argument values |
 | `science` | Physics with random values (projectile from a cliff, circuits, RC charging, gas law, partial melting, incline with friction, orbits, decay) | Numeric, 1% tolerance |
 | `structured` | Answer through `response_format: json_schema` (strict) | Schema validation + content |
 | `text_ops` | Apply 1–4 character-level transformations (Caesar shift, reverse letters/words, swap letters, uppercase vowels, …) to invented words | Exact text; partial credit per word |
 | `vision` | Images drawn on the fly: OCR of an invented product label (current vs. recalled lot), reading an unlabeled bar chart, counting shapes, table lookup + column sum | Field-by-field JSON |
 | `long_context` | 32K–96K-token documents: follow a 5–10 hop variable chain among decoys that branch off the real chain, or list valid codes after a revocation | Exact value / set |
 
-The overall score is the **average of the category scores** (each category weighs the same). Each category score is the mean partial credit; the *strict pass* rate counts only fully correct items. In the `hard` profile there is no partial credit: an item counts only when it is fully correct, except in `policy`, where each of the 8 cases counts.
+The overall score is the **average of the category scores** (each category weighs the same). Each category score is the mean partial credit; the *strict pass* rate counts only fully correct items. In the `hard` profile there is no partial credit: an item counts only when it is fully correct.
 
 ## Quick start
 
@@ -79,7 +79,8 @@ On `quick`, strong models get most items right and their scores bunch together. 
 ```
 
 - Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
-- The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). One run is enough for large gaps; for close models, run the same four seeds on both and pool them. [What the first real runs taught us](docs/hard-profile-findings.md) shows how, along with what each category separates and the pitfalls to avoid.
+- **Runs made before version 0.3.0 are not comparable with newer ones.** `policy`, `tools` and `state` were replaced by harder items, and `policy` lost its partial credit. The report shows the version of each run under *Run details*.
+- The profile is short, so its margin of error is wide (roughly ±11 to ±17 points on version 0.2.0). One run is enough for large gaps; for close models, run the same four seeds on both and pool them. [What the first real runs taught us](docs/hard-profile-findings.md) shows how, along with what each category separates and the pitfalls to avoid.
 - Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
 - Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default).
 
@@ -125,7 +126,7 @@ Both are strong 30B-class models, so most categories saturate; the differences s
 ## Notes
 
 - **Reasoning models are graded on the visible answer only.** `<think>` blocks and `reasoning_content` are ignored by the graders.
-- **Same seed, same tasks.** Item generation is fully deterministic for a given seed and profile. Model outputs at temperature 0 are close to, but not always exactly, repeatable: batching and speculative decoding can flip a borderline item between runs, so treat differences of one or two items as noise. On `hard`, 7 of 30 items changed between two servers running the same model, while the overall score moved by only 0.4 points.
+- **Same seed, same tasks.** Item generation is fully deterministic for a given seed and profile. Model outputs at temperature 0 are close to, but not always exactly, repeatable: batching and speculative decoding can flip a borderline item between runs, so treat differences of one or two items as noise. On `hard` (version 0.2.0), 7 of 30 items changed between two servers running the same model, while the overall score moved by only 0.4 points.
 - **The HTML report** has an editable *Run details* panel per run (your own fields plus notes). Edits are kept in the browser; **Download edited report** saves a copy with them baked in. Every request parameter the suite sends is recorded automatically, and llama.cpp servers also report their build, slots and context.
 - Results from different `--reasoning-effort` values, sampling settings or quantizations are different runs: name them accordingly (e.g. `qwen4-iq4xs-high`).
 - `python3 tests/selftest.py` checks that every grader accepts a correct answer and rejects a wrong one.

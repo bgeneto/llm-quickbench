@@ -20,7 +20,7 @@ GENERATORS = {
     "vision": vision.generate,
 }
 # (category, level) handled by a different generator than the category's easier levels
-LEVEL_GENERATORS = {("code", 5): minilang.generate, ("instruction", 5): strictformat.generate, ("tools", 4): toolbox.generate}
+LEVEL_GENERATORS = {("code", 5): minilang.generate, ("instruction", 5): strictformat.generate, ("tools", 5): toolbox.generate}
 
 # category -> {difficulty level: item count}; long_context -> {(tokens, level): count}
 PROFILES = {
@@ -38,11 +38,10 @@ PROFILES = {
               "extraction": {1: 1}, "tools": {2: 2}, "science": {2: 1}, "structured": {2: 1}, "text_ops": {1: 1},
               "vision": {2: 2}, "long_context": {(4000, 1): 2}},
     # Meant to separate good from excellent models, for when quick saturates. Graded strictly (see build).
-    "hard": {"policy": {5: 4}, "regex": {5: 5}, "code": {5: 4}, "instruction": {5: 5}, "tools": {4: 4},
-             "state": {4: 4}, "text_ops": {4: 4}},
+    "hard": {"policy": {6: 4}, "regex": {5: 5}, "code": {5: 4}, "instruction": {5: 5}, "tools": {5: 4},
+             "state": {5: 4}, "text_ops": {4: 4}},
 }
-STRICT_PROFILES = {"hard"}      # items count only when fully correct ...
-PARTIAL_OK = {"policy"}         # ... except here: every item holds 8 independent cases, each an exact answer
+STRICT_PROFILES = {"hard"}      # items count only when fully correct
 
 
 def build(profile="quick", seed=2027, categories=None, long_tokens=None, skip=()):
@@ -66,6 +65,6 @@ def build(profile="quick", seed=2027, categories=None, long_tokens=None, skip=()
             for j, it in enumerate(got):
                 it.id = f"{prefix}-L{lvl}-{j:02d}"
                 it.extra["level"] = lvl
-                it.extra["strict"] = profile in STRICT_PROFILES and cat not in PARTIAL_OK
+                it.extra["strict"] = profile in STRICT_PROFILES
             items += got
     return items

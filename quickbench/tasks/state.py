@@ -83,10 +83,11 @@ def gen_registers(rng, n_ops):
 
 
 def generate(rng, n, level=2):
+    """Stacks and registers alternate; level 5 (hard) has stacks only, as the registers separate no models."""
     items = []
     for i in range(n):
-        if i % 2 == 0:
-            prompt, exp = gen_stacks(rng, {1: 12, 2: 22, 3: 32, 4: 40}[level] + 3 * (i % 3), all_stacks=level >= 4)
+        if level >= 5 or i % 2 == 0:
+            prompt, exp = gen_stacks(rng, {1: 12, 2: 22, 3: 32, 4: 40, 5: 40}[level] + 3 * (i % 3), all_stacks=level >= 4)
 
             def check(resp, exp=exp):
                 a = final_answer(resp.text) or ""

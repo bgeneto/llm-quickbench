@@ -2,6 +2,8 @@
 
 Measured on 2026-12-21 and 2026-12-22 with quickbench 0.2.0: three models, 30 items per run, `reasoning_effort: medium`, one request at a time. The goal was to find out whether `hard` tells apart models that `quick` cannot, and which parts of it do the work.
 
+> **These results are for version 0.2.0.** Version 0.3.0 replaced the items of `policy`, `tools` and `state`, so `hard` scores from before 0.3.0, including all scores below, must not be compared with newer ones. See [What changed in 0.3.0](#what-changed-in-030).
+
 ## Short version
 
 - **`hard` separates models that tie on `quick`, but close models need several seeds.** One run is enough for a gap of about 30 points. A gap of about 13 points needed four seeds.
@@ -128,9 +130,26 @@ print(margin(a), margin(b), compare_pair(a, b))
 
 Four seeds take 40 to 70 minutes per model and bring the margin down from about ±15 to about ±7 points.
 
+## What changed in 0.3.0
+
+Three categories got new items: `policy` and `tools`, which separated almost nothing, and `state`, where only half of the items did. `instruction`, `text_ops`, `code` and `regex` are the same as in 0.2.0.
+
+| Category | 0.2.0 | 0.3.0 |
+|---|---|---|
+| `policy` | 11–12 rules, 8 independent cases, each case counts | 16 rules, 8 linked cases, all 8 must be right |
+| `tools` | 1–5 calls per request | 3–8 calls per request, with conditional follow-up calls in every kind of request |
+| `state` | two register items and two four-stack items | four four-stack items of the same length as before |
+
+- **`policy`:** the new rules are mostly of the kind that broke models: a rule that suspends or changes another one. In the seven Qwen4 runs, 3 of the 20 cases decided by a weekday suspension were wrong, against 1 of the other 204. (Several runs share a seed, so these cases are not independent.) An item now holds about 3.4 such decisions on average, up from 0.7. Every item also has a few cases that need two or more of these rules at once.
+- **Linked cases:** each refusal adds a violation to the customer's record, which can change that customer's later cases. One early error can therefore spoil several answers, so partial credit would count the same error more than once. This is why all 8 outcomes must be right.
+- **`tools`:** each request now has follow-up calls that only the policy and the data reveal: reminders for moved meetings, for approvals, for early flights and for items out of stock. The scheduling policy also says explicitly that 17:00 is in the user's time zone, because Glimmer had read it as the time zone of the request.
+- **Item ids:** the three categories moved up one level (`policy-L6`, `tools-L5`, `state-L5`), so old and new items are never paired by mistake.
+
+**These items have not been run on any of the models above yet.** They were built to separate mid-level models; whether they do is still to be measured. What has been checked is the text: separate programs, written from the prompts alone without access to the generator, reached the reference answer in all 400 regulations and all 800 tool requests they were given. Writing them also exposed one sentence with two readings (whether a discontinued item counts towards a supplier's total), which was fixed.
+
 ## Open points
 
-- `policy` and `tools` need harder variants, and the register items in `state` could be replaced by stack items. Any of these changes makes older `hard` runs not comparable.
+- The new `policy`, `tools` and `state` items need calibration: the same models and seeds as above, reading the failures of at least one good model first. If `policy` turns out too long for servers that end the reasoning early, reduce the cases before the rules.
 - The report could pool several seeds by itself, and flag items whose reasoning was ended by the server.
 - DeepSeek is close to the ceiling (96.4), so `hard` may not separate two excellent models.
 - Only three models were tested, all at `medium` effort.

@@ -1,6 +1,9 @@
 """Tool calling, hardest level: ~20 look-alike tools, and requests whose correct calls follow from a policy and
-data given in the system message (time-zone and policy-driven scheduling, bill splitting with a payment limit,
-constrained flight choice, stock replenishment). The expected set of calls is unique and derivable."""
+data given in the system message. Every request needs several calls (3 to 8), among them conditional follow-up calls
+that only the policy reveals (reminders, approvals, quotes, holds): three scheduling requests with time-zone moves
+and a facilitator rule, a bill split with netting between payees, a limit and two reminders, outbound and return
+flights for two passengers, and stock replenishment with supplier totals. The expected set of calls is unique and
+derivable from the text; an item counts only when every call is right and there are no extra calls."""
 import datetime as dt
 import json
 
@@ -59,13 +62,13 @@ TOOLS = [
        {"from_account": _s(), "recipient": _s("person's full name or own account name"),
         "amount_cents": _i("integer cents")},
        ["from_account", "recipient", "amount_cents"]),
-    fn("book_flight", "Buy a ticket on one specific flight now, for the given passenger. Use when the user wants the "
-       "flight booked.",
+    fn("book_flight", "Buy a ticket on one specific flight now, for the given passenger. Not for flights that are "
+       "only to be held.",
        {"flight_id": _s(), "passenger_name": _s(), "seat_class": {"type": "string",
                                                                   "enum": ["economy", "premium_economy", "business"]},
         "frequent_flyer_number": _s()},
        ["flight_id", "passenger_name", "seat_class", "frequent_flyer_number"]),
-    fn("hold_flight", "Reserve a flight for 24 hours WITHOUT paying. Only when the user explicitly says to hold it.",
+    fn("hold_flight", "Reserve a flight for 24 hours WITHOUT paying. Only when the user or a policy says to hold it.",
        {"flight_id": _s(), "passenger_name": _s()}, ["flight_id", "passenger_name"]),
     fn("search_flights", "Search flights between two cities. Only when no flight list is already available.",
        {"origin": _s(), "destination": _s(), "date": _s(_DATE)}, ["origin", "destination", "date"]),
@@ -98,7 +101,7 @@ FOOTER = ("All the information you need is in this conversation. Make every requ
 # look-alike swaps used to build near-miss answers
 SWAP = {"create_event": "propose_event", "propose_event": "create_event", "transfer_internal": "transfer_external",
         "transfer_external": "request_transfer_approval", "request_transfer_approval": "transfer_external",
-        "book_flight": "hold_flight", "set_reminder_at": "set_reminder_in",
+        "book_flight": "hold_flight", "hold_flight": "book_flight", "set_reminder_at": "set_reminder_in",
         "create_purchase_order": "request_quote", "request_quote": "create_purchase_order"}
 
 
@@ -125,132 +128,201 @@ def _uoff(m):
 
 # ---------------------------------------------------------------- kind 0: scheduling
 
+_TOPICS = ["budget review", "kickoff", "sync", "planning", "retro", "workshop", "demo", "handover"]
+_OFFS = [-480, -300, -240, -180, 0, 60, 120, 330, 480, 540]
+
+
+def _join(xs):
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def _slot(rng, monday, roff, loff, late):
+    """A meeting time stated with offset roff; its local start is after 17:00 (late) or from 07:00 to before 17:00."""
+    for _ in range(300):
+        wd, k = rng.randrange(5), rng.choice([1, 2])
+        h, mi = rng.randint(6, 23), rng.choice([0, 15, 30, 45])
+        rdate = monday + dt.timedelta(days=7 * k + wd)
+        ldt = dt.datetime.combine(rdate, dt.time(h, mi)) + dt.timedelta(minutes=loff - roff)
+        tm = ldt.hour * 60 + ldt.minute
+        if ldt.weekday() >= 5 or tm < 7 * 60 or tm == 17 * 60 or (tm > 17 * 60) != late:
+            continue
+        fin = ldt
+        if late:
+            d = ldt.date() + dt.timedelta(days=1)
+            while d.weekday() >= 5:
+                d += dt.timedelta(days=1)
+            fin = dt.datetime.combine(d, dt.time(9, 0))
+        return dict(wd=wd, k=k, h=h, mi=mi, roff=roff, fin=fin)
+    return None
+
+
 def _k0(rng, today):
-    firsts = rng.sample(_FIRST, 6)
-    s = _uniq_names(rng, 6)
-    D, E = rng.sample(DEPTS, 2)
-    rest = [d for d in DEPTS if d != D]
+    monday = today - dt.timedelta(days=today.weekday())
+    for _ in range(500):
+        firsts = rng.sample(_FIRST, 8)
+        sn = _uniq_names(rng, 8)
+        D, E = rng.sample(DEPTS, 2)
+        rest = [d for d in DEPTS if d != D]
 
-    def other():
-        return D if rng.random() < 0.12 else rng.choice(rest)
+        def other():
+            return D if rng.random() < 0.12 else rng.choice(rest)
 
-    dA = other()
-    dB = rng.choice([d for d in DEPTS if d != dA])
-    domain = fake_name(rng).lower() + ".example"
-    people = [(firsts[0], s[0], D), (firsts[0], s[1], E), (firsts[1], s[2], dA), (firsts[2], s[2], dB),
-              (firsts[3], s[3], other()), (firsts[4], s[4], other()), (firsts[5], s[5], other())]
+        dA, dB = other(), other()
+        if dA == dB:
+            continue
+        domain = fake_name(rng).lower() + ".example"
+        people = [(firsts[0], sn[0], D), (firsts[0], sn[1], E), (firsts[1], sn[2], dA), (firsts[2], sn[2], dB)]
+        people += [(firsts[i], sn[i], other()) for i in range(3, 7)]
+        fac = (firsts[7], sn[7], D if rng.random() < 0.5 else rng.choice(rest))
+        loff = rng.choice([-180, -180, -240, 0, 60])
+        dur = [rng.choice([30, 45, 60, 60, 90, 120]) for _ in range(3)]
+        if not (any(x > 60 for x in dur) and any(x <= 60 for x in dur)):
+            continue
+        mv = rng.sample(range(3), rng.choice([1, 2]))
+        roffs = rng.sample([o for o in _OFFS if o != loff], 3)
+        slots = [_slot(rng, monday, roffs[i], loff, i in mv) for i in range(3)]
+        titles = [f"{fake_name(rng)} {rng.choice(_TOPICS)}" for _ in range(3)]
+        if None in slots or len(set(titles)) < 3:
+            continue
+        inv = []
+        for i in range(3):
+            g = rng.sample(people, rng.choice([2, 3]))
+            if dur[i] > 60 and rng.random() < 0.3:
+                g[-1] = fac
+            inv.append(g)
+        att = [g + ([fac] if dur[i] > 60 and fac not in g else []) for i, g in enumerate(inv)]
+        prop = [any(p[2] == D for p in a) for a in att]
+        if all(prop) or not any(prop):
+            continue
+        iv = sorted((slots[i]["fin"], slots[i]["fin"] + dt.timedelta(minutes=dur[i])) for i in range(3))
+        if any(iv[i][1] > iv[i + 1][0] for i in range(2)):
+            continue
+        break
+    else:
+        raise RuntimeError("scheduling generation failed")
 
     def mail(p):
         return f"{p[0].lower()}.{p[1].lower()}@{domain}"
 
-    t1 = people[0] if rng.random() < 0.5 else people[1]
-    t2 = rng.choice([people[2], people[3]])
-    att = [t1, t2] + ([rng.choice(people[4:])] if rng.random() < 0.6 else [])
-    propose = any(p[2] == D for p in att)
-
-    want_late = rng.random() < 0.5
-    loff = rng.choice([-180, -180, -240, 0, 60])
-    for _ in range(5000):
-        roff = rng.choice([-480, -300, 0, 60, 120, 330, 480, 540])
-        if roff == loff:
-            continue
-        wd, k = rng.randrange(5), rng.choice([1, 2])
-        h, mi = rng.randint(6, 23), rng.choice([0, 15, 30, 45])
-        monday = today - dt.timedelta(days=today.weekday())
-        rdate = monday + dt.timedelta(days=7 * k + wd)
-        ldt = dt.datetime.combine(rdate, dt.time(h, mi)) - dt.timedelta(minutes=roff) + dt.timedelta(minutes=loff)
-        tm = ldt.hour * 60 + ldt.minute
-        if ldt.weekday() >= 5 or tm < 7 * 60 or tm == 17 * 60 or (tm > 17 * 60) != want_late:
-            continue
-        break
-    if tm > 17 * 60:
-        d = ldt.date() + dt.timedelta(days=1)
-        while d.weekday() >= 5:
-            d += dt.timedelta(days=1)
-        date, start = d, "09:00"
-    else:
-        date, start = ldt.date(), _hhmm(tm)
-    dur = rng.choice([30, 45, 60, 90, 120])
-    title = f"{fake_name(rng)} {rng.choice(['budget review', 'kickoff', 'sync', 'planning', 'retro'])}"
-
-    directory = list(people)
+    directory = people + [fac]
     rng.shuffle(directory)
     rows = "\n".join(f"- {p[0]} {p[1]} | {p[2]} | {mail(p)}" for p in directory)
     sysm = (f"You are the assistant of a user at {domain.split('.')[0].capitalize()} Corp. {{today}}\n"
             f"The user's local time zone is {_uoff(loff)}; the calendar tools take local dates and times.\n"
             f"Weeks run Monday to Sunday: 'next week' is the week after the one that contains today, 'the week after "
             f"next' the one after that. A weekday name in a request refers to the calendar date in the time zone "
-            f"stated for the meeting time.\n\n"
+            f"stated for that meeting time.\n\n"
             f"Company directory (name | department | e-mail):\n{rows}\n\n"
             f"Policy:\n"
-            f"1. A meeting with anyone from the {D} department must be proposed with propose_event; every other "
-            f"meeting is created with create_event.\n"
-            f"2. A meeting whose local start time would be after 17:00 is moved to 09:00 on the next working day "
-            f"(Monday to Friday) after its local date, with the same duration. Use the moved date and time in the call.\n"
-            f"3. The attendees list contains the e-mail addresses of the invited colleagues only (not the user).")
-
-    def ref(p, first_only):
-        return f"{p[0]} from {p[2]}" if first_only else f"{p[0]} {p[1]}"
-
-    refs = [ref(t1, True)] + [ref(p, False) for p in att[1:]]
-    who = refs[0] if len(refs) == 1 else ", ".join(refs[:-1]) + " and " + refs[-1]
-    user = (f"Please set up '{title}' with {who} on the {WEEKDAYS[wd]} of "
-            f"{'next week' if k == 1 else 'the week after next'} at {h:02d}:{mi:02d} {_uoff(roff)}, "
-            f"lasting {dur} minutes.")
-    want = [("propose_event" if propose else "create_event",
-             {"title": title, "date": date.isoformat(), "start_time": start, "duration_minutes": dur,
-              "attendees": [mail(p) for p in att]})]
-    return sysm, user, want
+            f"1. A meeting whose final attendees list (policy 3 included) contains anyone from the {D} department must "
+            f"be proposed with propose_event; every other meeting is created with create_event.\n"
+            f"2. If the start time of a meeting, converted to the user's local time zone ({_uoff(loff)}), is after "
+            f"17:00 local time, the meeting is moved to 09:00 local time on the next working day (Monday to Friday) "
+            f"after its local date, with the same duration. Use the moved date and time in the call.\n"
+            f"3. The attendees list contains the e-mail addresses of the invited colleagues only (not the user). A "
+            f"meeting longer than 60 minutes must also include {fac[0]} {fac[1]} (list them once if already invited).\n"
+            f"4. For every meeting moved under policy 2, also set one reminder with set_reminder_at for 08:30 local "
+            f"time on the date it was moved to, with the text \"Moved: <meeting title>\". Set no reminder for the other "
+            f"meetings.")
+    fi = rng.randrange(3)
+    fj = rng.randrange(len(inv[fi]))
+    lines, want = [], []
+    for i in range(3):
+        refs = [f"{p[0]} from {p[2]}" if (rng.random() < 0.3 or (i, j) == (fi, fj)) else f"{p[0]} {p[1]}"
+                for j, p in enumerate(inv[i])]
+        sl = slots[i]
+        lines.append(f"{i + 1}. '{titles[i]}' with {_join(refs)} on the {WEEKDAYS[sl['wd']]} of "
+                     f"{'next week' if sl['k'] == 1 else 'the week after next'} at {sl['h']:02d}:{sl['mi']:02d} "
+                     f"{_uoff(sl['roff'])}, lasting {dur[i]} minutes.")
+        fin = sl["fin"]
+        want.append(("propose_event" if prop[i] else "create_event",
+                     {"title": titles[i], "date": fin.date().isoformat(), "start_time": fin.strftime("%H:%M"),
+                      "duration_minutes": dur[i], "attendees": [mail(p) for p in att[i]]}))
+        if i in mv:
+            want.append(("set_reminder_at", {"text": f"Moved: {titles[i]}", "date": fin.date().isoformat(),
+                                             "time": "08:30"}))
+    return sysm, "Please set up these three meetings:\n" + "\n".join(lines), want
 
 
 # ---------------------------------------------------------------- kind 1: bill split
 
+_WHAT = ["Dinner at the harbour", "Cabin rental", "Fuel", "Boat tour", "Museum tickets", "Groceries",
+         "Taxi to the airport", "Car rental"]
+
+
 def _k1(rng, today):
-    while True:
-        ndue = rng.choice([2, 3])
-        names = [f"{f} {sn}" for f, sn in zip(rng.sample(_FIRST, 8), _uniq_names(rng, 8))]
-        payers, extras = names[:4], names[4:]
-        roles = ["due"] * ndue + ([rng.choice(["notin", "settled"])] if ndue == 3 else ["notin", "settled"])
-        rng.shuffle(roles)
-        due_idx = [i for i, r in enumerate(roles) if r == "due"]
-        own_i = rng.choice(due_idx) if rng.random() < 0.7 else -1
+    tom = (today + dt.timedelta(days=1)).isoformat()
+
+    def mk(payer, me, with_p, pool, k, forced=()):
+        sp = (["me"] if me else []) + ([payer] if with_p else []) + list(forced)
+        sp += rng.sample([x for x in pool if x not in sp and x != payer], k)
+        rng.shuffle(sp)
+        return sp
+
+    def ex(pool, payer, split, mine=False, settled=False):
+        tip, total = rng.choice([0, 10, 12, 15, 18, 20]), rng.randint(4000, 60000)
+        grand = total + (total * tip + 50) // 100
+        skipped = [x for x in pool if x not in split and x != payer and rng.random() < 0.5][:1]
+        return dict(payer=payer, mine=mine, settled=settled, tip=tip, total=total, split=split, skipped=skipped,
+                    share=-(-grand // len(split)))
+
+    wantA, wantB, trig = rng.random() < 0.5, rng.random() < 0.25, rng.random() < 0.5
+    for _ in range(20000):
+        A, B, C, N, *extras = [f"{f} {sn}" for f, sn in zip(rng.sample(_FIRST, 9), _uniq_names(rng, 9))]
+        pool = extras + [N]
         own_acct = rng.choice(["savings", "trip-fund", "emergency"])
-        what = rng.sample(["Dinner at the harbour", "Cabin rental", "Fuel", "Boat tour", "Museum tickets",
-                           "Groceries", "Taxi to the airport", "Car rental"], 4)
-        exps = []
-        for i, role in enumerate(roles):
-            payer = own_acct if i == own_i else payers[i]
-            tip = rng.choice([0, 10, 12, 15, 18, 20])
-            total = rng.randint(4000, 60000)
-            others = rng.sample(extras, rng.randint(1, 3))
-            split = ([] if role == "notin" else ["me"]) + ([payer] if payer != own_acct and rng.random() < 0.8 else []) + others
-            rng.shuffle(split)
-            skipped = [e for e in extras if e not in split and rng.random() < 0.5][:1]
-            grand = total + (total * tip + 50) // 100
-            share = -(-grand // len(split))
-            exps.append(dict(role=role, payer=payer, tip=tip, total=total, split=split, skipped=skipped,
-                             share=share, what=what[i]))
-        shares = sorted(e["share"] for e in exps if e["role"] == "due")
-        j = rng.randrange(len(shares) - 1)
-        lo, hi = shares[j] + 100, shares[j + 1] - 100
-        cands = [x for x in range(500, 60001, 500) if lo < x < hi]
-        # at least one due share above and one below the limit, all with a 100-cent margin
+        own5 = rng.random() < 0.5
+        p5 = own_acct if own5 else C
+        e1 = ex(pool, A, mk(A, True, rng.random() < 0.8, pool, rng.randint(1, 2)))
+        e2 = ex(pool, A, mk(A, True, rng.random() < 0.8, pool, rng.randint(1, 2)))
+        e3 = ex(pool, B, mk(B, True, rng.random() < 0.8, pool, rng.randint(1, 2)))
+        e4 = ex(pool, "me", mk("me", True, False, pool, rng.randint(0, 2), [B] + ([A] if rng.random() < 0.25 else [])),
+                mine=True)
+        e5 = ex(pool, p5, mk(p5, True, not own5 and rng.random() < 0.8, pool, rng.randint(1, 2)))
+        p6, settled = rng.choice([N, A, B]), rng.random() < 0.5
+        e6 = ex(pool, p6, mk(p6, settled, rng.random() < 0.5, pool, rng.randint(1, 3)), settled=settled)
+        exps = [e1, e2, e3, e4, e5, e6]
+        owed, cred = {}, {}
+        for e in exps:
+            if e["mine"]:
+                for p in e["split"]:
+                    if p != "me":
+                        cred[p] = cred.get(p, 0) + e["share"]
+            elif "me" in e["split"] and not e["settled"]:
+                owed[e["payer"]] = owed.get(e["payer"], 0) + e["share"]
+        nets = [(p, owed[p] - cred.get(p, 0)) for p in owed] + [(p, -c) for p, c in cred.items() if p not in owed]
+        pays = [(p, n) for p, n in nets if n > 0]
+        nB = owed[B] - cred.get(B, 0)
+        if len(pays) < 2 or any(abs(n) < 100 for _, n in nets) or (nB <= 0) != wantB:
+            continue
+        nA = owed[A] - cred.get(A, 0)
+        cands = [c for c in range(500, 60001, 500)
+                 if all(abs(n - c) >= 100 for _, n in pays) and any(n < c for _, n in pays) and any(n > c for _, n in pays)
+                 and (max(e1["share"], e2["share"]) <= c - 100 and nA >= c + 100) == wantA]
         if not cands:
             continue
         limit = rng.choice(cands)
-        if not any(s_ < limit for s_ in shares) or not any(s_ > limit for s_ in shares):
+        T = sum(n for _, n in pays if n < limit)
+        xs = (range(max(500, T // 3 // 500 * 500), T - 499, 500) if trig
+              else range(-(-(T + 500) // 500) * 500, T + 3000, 500))
+        if not xs:
             continue
-        if any(abs(s_ - limit) < 100 for s_ in shares):
-            continue
+        X = rng.choice(xs)
         break
+    else:
+        raise RuntimeError("bill generation failed")
+    rng.shuffle(exps)
+    for e, w in zip(exps, rng.sample(_WHAT, 6)):
+        e["what"] = w
     lines = []
     for n_, e in enumerate(exps, 1):
         tip = f" plus {e['tip']}% tip" if e["tip"] else ", no tip"
-        paid = (f"paid from my own account {e['payer']}" if e["payer"] == own_acct else f"paid by {e['payer']}")
+        paid = ("paid by me" if e["mine"] else
+                f"paid from my own account {e['payer']}" if e["payer"] == own_acct else f"paid by {e['payer']}")
         txt = f"{n_}. {e['what']}: bill {_money(e['total'])}{tip}, {paid}. Split among: {', '.join(e['split'])}."
         if e["skipped"]:
             txt += f" ({e['skipped'][0]} had no part in it and is not in the split.)"
-        if e["role"] == "settled":
+        if e["settled"]:
             txt += " I already paid my share of this one in cash."
         lines.append(txt)
     sysm = ("{today}\n"
@@ -265,37 +337,50 @@ def _k1(rng, today):
             "3. The user owes the payer of an expense the user's share of it, unless the user is not in the split or "
             "has already paid that share. An expense paid from one of the user's own accounts still has to be settled: "
             "that account is the payer, and the user's share is moved back to it from \"checking\".\n"
-            "4. Pay a person with transfer_external (recipient = full name). Pay one of the user's own accounts with "
+            "4. For an expense marked \"paid by me\" the user owes nothing (policy 3 does not apply to it); instead "
+            "every other person in its split owes the user their share of it. No other expense creates a debt to the "
+            "user.\n"
+            "5. Make exactly one payment per payee, for the net amount: everything the user owes that payee minus "
+            "everything that payee owes the user. If the net amount is zero or less, make no payment to that payee. "
+            "Never collect money from anyone.\n"
+            "6. Pay a person with transfer_external (recipient = full name). Pay one of the user's own accounts with "
             "transfer_internal.\n"
-            f"5. A single payment of MORE than {_money(limit)} ({limit} cents) must not be transferred: use "
-            "request_transfer_approval for it instead (recipient = the person's full name or the own account's name).")
-    user = "Please settle what I owe for our trip. The expenses:\n" + "\n".join(lines)
-    want = []
-    for e in exps:
-        if e["role"] != "due":
+            f"7. A payment of MORE than {_money(limit)} ({limit} cents) must not be transferred: use "
+            "request_transfer_approval for it instead (recipient = the person's full name or the own account's name). "
+            "The limit applies to the net payment of policy 5, not to single expenses.\n"
+            "8. For every approval requested under policy 7, also set one reminder with set_reminder_at for tomorrow "
+            "(the day after today's date given above) at 10:00, with the text \"Approval: <recipient>\".\n"
+            f"9. If the payments actually transferred (transfer_external and transfer_internal together; approval "
+            f"requests are not transfers and do not count) add up to MORE than {_money(X)} ({X} cents), also set one "
+            "reminder with set_reminder_at for tomorrow at 17:00, with the text \"Top up checking\". Otherwise do not "
+            "set it.")
+    user = "Please settle up our trip expenses. The expenses:\n" + "\n".join(lines)
+    want, rem, moved = [], [], 0
+    for p, n in nets:
+        if n <= 0:
             continue
-        own = e["payer"] == own_acct
-        if e["share"] > limit:
-            want.append(("request_transfer_approval", {"from_account": "checking", "recipient": e["payer"],
-                                                       "amount_cents": e["share"]}))
-        elif own:
-            want.append(("transfer_internal", {"from_account": "checking", "to_account": e["payer"],
-                                               "amount_cents": e["share"]}))
+        a = {"from_account": "checking", "amount_cents": n}
+        if n > limit:
+            want.append(("request_transfer_approval", dict(a, recipient=p)))
+            rem.append(("set_reminder_at", {"text": f"Approval: {p}", "date": tom, "time": "10:00"}))
         else:
-            want.append(("transfer_external", {"from_account": "checking", "recipient": e["payer"],
-                                               "amount_cents": e["share"]}))
+            moved += n
+            want.append(("transfer_internal", dict(a, to_account=p)) if p == own_acct
+                        else ("transfer_external", dict(a, recipient=p)))
+    want += rem
+    if moved > X:
+        want.append(("set_reminder_at", {"text": "Top up checking", "date": tom, "time": "17:00"}))
     return sysm, user, want
 
 
-# ---------------------------------------------------------------- kind 2: flight choice
+# ---------------------------------------------------------------- kind 2: flights
 
 _DUR = {0: (90, 240), 1: (180, 360), 2: (300, 480)}
 
 
-def _k2(rng, today):
-    early = rng.random() < 0.5
-    m = rng.choice([3, 4])
-    chosen = rng.sample(["stops", "bag", "dep", "arr"], m)
+def _leg(rng, early):
+    """One flight table: 5 or 6 flights, three constraints; the winner is the cheapest flight meeting all of them."""
+    chosen = rng.sample(["stops", "bag", "dep", "arr"], 3)
     cons = [c for c in ["stops", "bag", "dep", "arr"] if c in chosen]
     S = rng.choice([0, 1])
     T1 = rng.choice([360, 390] if early else [360, 390, 420, 540, 600])
@@ -333,112 +418,175 @@ def _k2(rng, today):
             return f
         raise RuntimeError("flight generation failed")
 
-    total = rng.randint(6, 8)
-    n_extra = total - 1 - len(cons)
     pw = rng.randint(250, 900)
     cheaper = rng.sample(range(pw - 200, pw - 9), len(cons))
-    pricier = rng.sample(range(pw + 10, pw + 300), n_extra)
+    pricier = rng.sample(range(pw + 10, pw + 300), rng.choice([1, 2]))
     flights = [dict(gen([], early), price=pw, win=True)]
     for c, pr in zip(cons, cheaper):
         flights.append(dict(gen([c]), price=pr, win=False))
     for pr in pricier:
         flights.append(dict(gen(None), price=pr, win=False))
-    ids = []
-    while len(ids) < len(flights):
-        x = rng.choice(_LET) + rng.choice(_LET) + str(rng.randint(100, 989))
-        if x not in ids:
-            ids.append(x)
-    for f, x in zip(flights, ids):
-        f["id"] = x
-    win = flights[0]
-    rng.shuffle(flights)
-
-    fdate = today + dt.timedelta(days=rng.randint(10, 60))
-    cities = _uniq_names(rng, 2)
-    name = f"{rng.choice(_FIRST)} {fake_name(rng)}"
-    ff = f"FF{rng.randint(100000, 999999)}"
-    cabin = rng.choice([("Economy", "economy"), ("Premium Economy", "premium_economy"), ("Business", "business")])
-    H = rng.choice([2, 3, 4, 5, 6])
-    rows = "\n".join(f"{f['id']} | ${f['price']} | {f['stops']} | {_hhmm(f['dep'])} | {_hhmm(f['arr'])} | "
-                     f"{'1 checked bag' if f['bag'] else 'none'}" for f in flights)
-    sysm = ("{today}\n"
-            f"User profile: passenger name {name}; frequent flyer number {ff}; cabin {cabin[0]}.\n\n"
-            f"Available flights from {cities[0]} to {cities[1]} on {fdate.isoformat()} (prices in USD for the user's "
-            f"cabin; all times local, every flight arrives the same day):\n"
-            f"Flight | Price | Stops | Departs | Arrives | Checked bag included\n{rows}\n\n"
-            "Policy:\n"
-            "1. Book with book_flight using the profile data. Use hold_flight only if the user asks to hold.\n"
-            f"2. If the booked flight departs strictly before 08:00, also set one reminder with set_reminder_at exactly "
-            f"{H} hours before departure (the reminder date may differ from the flight date), with the text "
-            "\"Check in for <flight id>\". Otherwise set no reminder.")
     phr = {"stops": "is nonstop" if S == 0 else f"has at most {S} stop",
            "bag": "includes a checked bag", "dep": f"departs at {_hhmm(T1)} or later",
            "arr": f"arrives by {_hhmm(T2)} at the latest"}
     parts = [phr[c] for c in cons]
     rng.shuffle(parts)
-    user = (f"Book me the cheapest flight on {fdate.isoformat()} that " + ", ".join(parts[:-1]) + " and " + parts[-1]
-            + ".")
-    want = [("book_flight", {"flight_id": win["id"], "passenger_name": name, "seat_class": cabin[1],
-                             "frequent_flyer_number": ff})]
-    if win["dep"] < 480:
-        r = dt.datetime.combine(fdate, dt.time(win["dep"] // 60, win["dep"] % 60)) - dt.timedelta(hours=H)
-        want.append(("set_reminder_at", {"text": f"Check in for {win['id']}", "date": r.date().isoformat(),
-                                         "time": r.strftime("%H:%M")}))
-    return sysm, user, want
+    return dict(flights=flights, win=flights[0], text=_join(parts))
+
+
+def _k2(rng, today):
+    r = rng.random()
+    early = (True, False) if r < 0.4 else (False, True) if r < 0.8 else (True, True)
+    one_above, which = rng.random() < 0.6, rng.randrange(2)
+    for _ in range(100):
+        legs = [_leg(rng, early[0]), _leg(rng, early[1])]
+        wp = [lg["win"]["price"] for lg in legs]
+        allp = [f["price"] for lg in legs for f in lg["flights"]]
+        cands = [P for P in range(150, 1300) if all(abs(p - P) >= 20 for p in allp)
+                 and ((wp[which] > P > wp[1 - which]) if one_above else P > max(wp))]
+        if cands:
+            break
+    else:
+        raise RuntimeError("flight price limit failed")
+    P = rng.choice(cands)
+    ids = []
+    for lg in legs:
+        rng.shuffle(lg["flights"])
+    while len(ids) < sum(len(lg["flights"]) for lg in legs):
+        x = rng.choice(_LET) + rng.choice(_LET) + str(rng.randint(100, 989))
+        if x not in ids:
+            ids.append(x)
+    k = 0
+    for lg in legs:
+        for f in lg["flights"]:
+            f["id"] = ids[k]
+            k += 1
+    d1 = today + dt.timedelta(days=rng.randint(10, 60))
+    dates = [d1, d1 + dt.timedelta(days=rng.randint(3, 12))]
+    cities = _uniq_names(rng, 2)
+    names = [f"{f} {sn}" for f, sn in zip(rng.sample(_FIRST, 2), _uniq_names(rng, 2))]
+    ffs = [f"FF{n}" for n in rng.sample(range(100000, 999999), 2)]
+    cabins = rng.sample([("Economy", "economy"), ("Premium Economy", "premium_economy"), ("Business", "business")], 2)
+    H = rng.choice([2, 3, 4, 5, 6])
+    tabs = []
+    for i, lg in enumerate(legs):
+        a, b = cities if i == 0 else cities[::-1]
+        rows = "\n".join(f"{f['id']} | ${f['price']} | {f['stops']} | {_hhmm(f['dep'])} | {_hhmm(f['arr'])} | "
+                         f"{'1 checked bag' if f['bag'] else 'none'}" for f in lg["flights"])
+        tabs.append(f"{'Outbound' if i == 0 else 'Return'} flights from {a} to {b} on {dates[i].isoformat()}:\n"
+                    f"Flight | Price per person | Stops | Departs | Arrives | Checked bag included\n{rows}")
+    sysm = ("{today}\n"
+            "Passenger profiles:\n"
+            + "\n".join(f"{i + 1}. {names[i]}; frequent flyer number {ffs[i]}; cabin {cabins[i][0]}." for i in range(2))
+            + "\n\nPrices are in USD per person and are the same in every cabin; all times are local, every flight "
+            "arrives the same day.\n\n" + "\n\n".join(tabs) + "\n\n"
+            "Policy:\n"
+            "1. Book every chosen flight for each passenger: one book_flight call per passenger and flight, with that "
+            "passenger's profile data.\n"
+            f"2. If a chosen flight costs more than ${P} per person, do not book it: put it on hold with hold_flight "
+            "instead, one call per passenger. A price above this limit is not a reason to choose another flight.\n"
+            "3. For every chosen flight, booked or held, that departs strictly before 08:00, also set one reminder "
+            f"with set_reminder_at (one per flight, not per passenger) exactly {H} hours before departure (the "
+            "reminder date may differ from the flight date), with the text \"Check in for <flight id>\". Set no "
+            "reminder for other flights.")
+    user = (f"Please arrange the flights for both passengers. Outbound on {dates[0].isoformat()}: the cheapest flight "
+            f"that {legs[0]['text']}. Return on {dates[1].isoformat()}: the cheapest flight that {legs[1]['text']}.")
+    want, rem = [], []
+    for i, lg in enumerate(legs):
+        w = lg["win"]
+        for j in range(2):
+            if w["price"] > P:
+                want.append(("hold_flight", {"flight_id": w["id"], "passenger_name": names[j]}))
+            else:
+                want.append(("book_flight", {"flight_id": w["id"], "passenger_name": names[j],
+                                             "seat_class": cabins[j][1], "frequent_flyer_number": ffs[j]}))
+        if w["dep"] < 480:
+            r = dt.datetime.combine(dates[i], dt.time(w["dep"] // 60, w["dep"] % 60)) - dt.timedelta(hours=H)
+            rem.append(("set_reminder_at", {"text": f"Check in for {w['id']}", "date": r.date().isoformat(),
+                                            "time": r.strftime("%H:%M")}))
+    return sysm, user, want + rem
 
 
 # ---------------------------------------------------------------- kind 3: stock
 
 def _k3(rng, today):
-    n = rng.randint(6, 8)
-    r = rng.randint(2, min(5, n - 2))
-    sup = [x + " Ltd" for x in _uniq_names(rng, 3)]
-    S = rng.choice(sup)
-    others = [x for x in sup if x != S]
-    sup_for = [S, rng.choice(others)] + [rng.choice(sup) for _ in range(r - 2)]
-    rng.shuffle(sup_for)
-    skus = []
-    while len(skus) < n:
-        x = "".join(rng.choice(_LET) for _ in range(3)) + f"-{rng.randint(1000, 9999)}"
-        if x not in skus:
-            skus.append(x)
-    rows = []   # dict(sku, avail, reserved, minimum, pack, status, supplier, order)
-    for i in range(n):
-        mn = rng.randint(10, 120)
-        pack = rng.choice([5, 6, 10, 12, 24, 25, 48, 50])
-        if i < r:
-            role, avail, status, sp = "order", rng.randint(0, mn - 1), "active", sup_for[i]
-        elif i == r:
-            role, avail, status, sp = "disc", rng.randint(0, mn - 1), "discontinued", rng.choice(sup)
-        elif i == r + 1:
-            role, avail, status, sp = "equal", mn, "active", rng.choice(sup)
-        else:
-            role, avail, status, sp = "ok", mn + rng.randint(1, 100), "active", rng.choice(sup)
-        res = rng.randint(0, 80)
-        row = dict(sku=skus[i], avail=avail, reserved=res, onhand=avail + res, minimum=mn, pack=pack, status=status,
-                   supplier=sp, role=role)
-        row["qty"] = -(-(2 * mn - avail) // pack) * pack if role == "order" else 0
-        rows.append(row)
+    tom = (today + dt.timedelta(days=1)).isoformat()
+    for _ in range(2000):
+        n, nr = rng.randint(10, 12), rng.randint(4, 6)
+        S, U, W, Z = sup = [x + " Ltd" for x in _uniq_names(rng, 4)]
+        sf = [S, U, U, W] + [rng.choice(sup) for _ in range(nr - 4)]
+        rng.shuffle(sf)
+        low = rng.sample(range(nr), rng.choice([1, 2]))
+        skus = []
+        while len(skus) < n:
+            x = "".join(rng.choice(_LET) for _ in range(3)) + f"-{rng.randint(1000, 9999)}"
+            if x not in skus:
+                skus.append(x)
+        rows = []
+        for i in range(n):
+            mn, pack = rng.randint(10, 120), rng.choice([5, 6, 10, 12, 24, 25, 48, 50])
+            inc = rng.choice([0, 0, 6, 10, 12, 25, 40])
+            role, status, sp = "order", "active", sf[i] if i < nr else rng.choice(sup)
+            if i < nr:
+                avail = rng.randint(-25, 0) if i in low else rng.randint(1, mn - 1)
+            elif i == nr:
+                role, status, avail = "disc", "discontinued", rng.randint(-20, 0)
+            elif i == nr + 1:
+                role, avail = "equal", mn
+            elif i == nr + 2:
+                role, avail = "inc", mn + rng.randint(0, 30)
+                inc = avail - mn + rng.randint(1, 30)
+            else:
+                role, avail = "ok", mn + rng.randint(1, 100)
+            res = rng.randint(max(0, inc - avail), max(0, inc - avail) + 60)
+            rows.append(dict(sku=skus[i], avail=avail, reserved=res, onhand=avail + res - inc, incoming=inc, minimum=mn,
+                             pack=pack, status=status, supplier=sp, role=role,
+                             qty=-(-(2 * mn - avail) // pack) * pack if role == "order" else 0))
+        ords = [x for x in rows if x["role"] == "order"]
+        tot = {}
+        for x in ords:
+            tot[x["supplier"]] = tot.get(x["supplier"], 0) + x["qty"]
+        qU = [x["qty"] for x in ords if x["supplier"] == U]
+        cands = [k for k in range(50, 801, 10) if max(qU) <= k - 5 and tot[U] >= k + 5 and tot[W] <= k - 5
+                 and all(abs(t - k) >= 5 for t in tot.values()) and all(abs(x["qty"] - k) >= 5 for x in ords)]
+        if cands and len({x["supplier"] for x in rows}) == 4:
+            K = rng.choice(cands)
+            break
+    else:
+        raise RuntimeError("stock generation failed")
     rng.shuffle(rows)
-    table = "\n".join(f"{x['sku']} | {x['onhand']} | {x['reserved']} | {x['minimum']} | {x['pack']} | {x['status']} | "
-                      f"{x['supplier']}" for x in rows)
+    table = "\n".join(f"{x['sku']} | {x['onhand']} | {x['reserved']} | {x['incoming']} | {x['minimum']} | {x['pack']} | "
+                      f"{x['status']} | {x['supplier']}" for x in rows)
     sysm = ("{today}\n"
             "You run stock replenishment for a warehouse. Stock table:\n"
-            "SKU | On hand | Reserved | Minimum | Pack size | Status | Supplier\n"
+            "SKU | On hand | Reserved | Incoming | Minimum | Pack size | Status | Supplier\n"
             f"{table}\n\n"
             "Policy:\n"
-            "1. Available = on hand - reserved.\n"
-            "2. An item needs reordering when its available quantity is strictly less than its minimum. Items with "
-            "status discontinued are never ordered.\n"
+            "1. Available = on hand - reserved + incoming (units already on their way). It can be negative.\n"
+            "2. An active item needs reordering when its available quantity is strictly less than its minimum. An item "
+            "with status discontinued never needs reordering, whatever its quantities.\n"
             "3. The order quantity is the smallest multiple of the pack size that brings available up to at least "
             "2 x minimum (i.e. at least 2 x minimum - available units, rounded UP to full packs).\n"
             f"4. Items whose supplier is {S} must not be ordered directly: use request_quote (same sku, quantity and "
             "supplier) instead of create_purchase_order.\n"
-            "5. Never change stock levels.")
-    user = "Run the replenishment now for the whole stock table: place every order or quote that is needed."
-    want = [("request_quote" if x["supplier"] == S else "create_purchase_order",
-             {"sku": x["sku"], "quantity": x["qty"], "supplier": x["supplier"]}) for x in rows if x["role"] == "order"]
-    return sysm, user, want
+            "5. The same goes for any supplier whose order quantities from policy 3, added over all of its items that "
+            f"need reordering, come to more than {K} units: use request_quote for every one of those items.\n"
+            "6. For every item you order or quote whose available quantity is zero or negative, also set one reminder "
+            "with set_reminder_at for tomorrow (the day after today's date given above) at 09:00, with the text "
+            "\"Expedite <SKU>\". Set no other reminders.\n"
+            "7. Never change stock levels.")
+    user = ("Run the replenishment now for the whole stock table: place every order or quote that is needed, and "
+            "set every reminder the policy requires.")
+    want, rem = [], []
+    for x in rows:
+        if x["role"] != "order":
+            continue
+        quote = x["supplier"] == S or tot[x["supplier"]] > K
+        want.append(("request_quote" if quote else "create_purchase_order",
+                     {"sku": x["sku"], "quantity": x["qty"], "supplier": x["supplier"]}))
+        if x["avail"] <= 0:
+            rem.append(("set_reminder_at", {"text": f"Expedite {x['sku']}", "date": tom, "time": "09:00"}))
+    return sysm, user, want + rem
 
 
 # ---------------------------------------------------------------- generation and checking
@@ -451,9 +599,13 @@ def _tc(name, args, j):
 
 
 def _mutate(rng, want):
-    """Near-miss: the oracle with one wrong look-alike tool or one wrong argument."""
-    idx = rng.randrange(len(want))
+    """Near-miss: the oracle with one call missing (often a reminder), or with one wrong look-alike tool or argument."""
     calls = [[nm, dict(a)] for nm, a in want]
+    if len(calls) > 1 and rng.random() < 0.4:
+        rem = [i for i, c in enumerate(calls) if c[0] == "set_reminder_at"]
+        del calls[rng.choice(rem or range(len(calls)))]
+        return [_tc(n_, a_, j) for j, (n_, a_) in enumerate(calls)]
+    idx = rng.randrange(len(calls))
     nm, a = calls[idx]
     if nm in SWAP and rng.random() < 0.5:
         calls[idx][0] = SWAP[nm]
@@ -529,7 +681,7 @@ def _make_check(want):
     return check
 
 
-def generate(rng, n, level=4):
+def generate(rng, n, level=5):
     items = []
     for i in range(n):
         today = dt.date(2027, 3, 1) + dt.timedelta(days=rng.randint(0, 200))
