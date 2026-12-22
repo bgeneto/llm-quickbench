@@ -81,11 +81,25 @@ On `quick`, strong models get most items right and their scores bunch together. 
 - Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
 - The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). One run is enough for large gaps; for close models, run the same four seeds on both and pool them. [What the first real runs taught us](docs/hard-profile-findings.md) shows how, along with what each category separates and the pitfalls to avoid.
 - Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
-- Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default).
+- Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default). When this probably happened, the report shows how many items it hit, right below *Truncated*, and marks them in the HTML. The sign is two or more items of a run that stopped normally with exactly the same, highest number of reasoning tokens, so a single one goes unnoticed. A dash means the server does not report reasoning tokens (llama.cpp, for example).
+
+To pool seeds, run each seed with `--seed` and its own `--name`, then give each model's files to `--pool`:
+
+```bash
+./compare.sh --pool Glimmer results/glimmer-s{4242,11,12,13}.json \
+             --pool Qwen4 results/qwen4-s{4242,11,12,13}.json
+```
+
+The report shows the pooled score with its margin, the score per seed, and the paired comparison over the seeds both models have. Wall time, token totals and truncated items are sums over the seeds.
+
+- Each `--pool` takes the files of one model with the same settings, one per seed. The same seed twice, or different profiles, is an error.
+- The name is optional. A single `--pool` shows one model, and files placed before the first `--pool` appear as runs of one seed.
 
 ## Margin of error
 
 Reports show the overall score as `92.7 ± 7.4`. The margin is a 95% interval for the luck of which items were drawn. When two or more runs are compared, a table states whether each difference is **clear** (p < 0.05) or **within noise**, using a paired sign-flip permutation test on the items both runs answered. With few items in dispute nothing can be called clear: it takes at least 6 differing items, and with exactly 6 all must favor the same run. The margin does not cover differences between servers, quantizations or sampling settings.
+
+With `--pool`, the items of all seeds count together, so the margin shrinks and the paired test uses every item of the seeds both models have.
 
 ## Metrics
 
