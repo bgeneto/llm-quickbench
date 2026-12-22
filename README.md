@@ -4,7 +4,7 @@ A fast benchmark for comparing local (open-weights) LLMs served behind an OpenAI
 
 - **Procedurally generated tasks.** Every item is created by code from a seed: invented names, random numbers, random puzzle layouts, random function specs. No question comes from a public benchmark, so a model cannot have seen it in training. Change `--seed` to get a completely fresh variant of the same suite.
 - **Deterministic, code-based grading.** No LLM judge. Answers are checked by exact parsing, numeric tolerance, JSON Schema validation, or by **running hidden unit tests** on generated code. Requests use temperature 0 and a fixed seed.
-- **Built to separate models.** Each category has difficulty levels (more steps, bigger puzzles, longer operation chains, more constraints). The `quick` profile leans on the hard end so that strong models don't all score 100.
+- **Built to separate models.** Each category has difficulty levels (more steps, bigger puzzles, longer operation chains, more constraints). The `quick` profile leans on the hard end, and the `hard` profile goes further, for models that already score above 90 on `quick`.
 - **Objective speed metrics per request:** time to first token, time to first visible answer token, total response time, prompt/output/reasoning tokens, decode tok/s, prefill tok/s on long prompts, truncations and errors.
 - **One HTML report** (single file, no internet needed) to compare runs: overview cards, per-category bars, speed table, and a filterable list of every item with prompt, expected answer, each model's answer, reasoning and the grader's verdict.
 
@@ -12,20 +12,22 @@ A fast benchmark for comparing local (open-weights) LLMs served behind an OpenAI
 
 | Category | What a model has to do | How it is graded |
 |---|---|---|
-| `instruction` | Write text under 3–6 simultaneous format rules (bullet count, word range, forbidden words, exact word counts, lowercase, paragraphs separated by `***`, Portuguese, …) | Each rule checked by code; partial credit per rule |
+| `instruction` | Write text under 3–6 simultaneous format rules (bullet count, word range, forbidden words, exact word counts, lowercase, paragraphs separated by `***`, Portuguese, …); in `hard`, a 4–6 line text with exact words per line, an acrostic and a forbidden letter | Each rule checked by code; partial credit per rule |
 | `math` | Multi-step word problem: two depots exchanging stock over 4–15 days (percentages, fractions, transfers, conditional events) | Exact integer |
 | `logic` | Zebra-style deduction, 4–6 houses × 2–4 attributes, generated with a provably unique solution; the hardest level asks a chained question ("what does the cat owner drink?") | Exact word |
+| `policy` | Apply an invented regulation of 11–12 interacting rules (exceptions, exceptions to exceptions, a fixed computation order) to 8 cases · `hard` only | Exact value per case; score = share of right cases |
 | `state` | Track 10–45 operations on four stacks (hardest level: report all four stacks), or on registers with conditionals | Exact final lists / integer |
-| `code` | Write `solve(xs)` implementing a random 2–5 step list pipeline | 25 hidden tests run in a subprocess |
+| `code` | Write `solve(xs)` implementing a random 2–5 step list pipeline; in `hard`, an interpreter for an invented mini-language with unusual rules | 25–40 hidden tests run in a subprocess |
+| `regex` | Write one regular expression, without lookaround or backreferences, for a language defined by two conditions · `hard` only | Checked against every string up to 11 letters (7 for three-letter alphabets) |
 | `extraction` | Pull fields out of a messy e-mail + invoice (pt-BR) with a cancelled old invoice, a cancelled line item, a credit to deduct, and a total that must be computed | Field-by-field exact match |
-| `tools` | Pick tools and fill arguments that need date math (time zones, "last Friday of next month"), unit conversion, two or three parallel calls, a look-alike decoy tool; also knowing when *not* to call a tool | Tool names + argument values |
+| `tools` | Pick tools and fill arguments that need date math (time zones, "last Friday of next month"), unit conversion, two or three parallel calls, a look-alike decoy tool; also knowing when *not* to call a tool; in `hard`, ~20 look-alike tools and calls that follow from a policy and data tables | Tool names + argument values |
 | `science` | Physics with random values (projectile from a cliff, circuits, RC charging, gas law, partial melting, incline with friction, orbits, decay) | Numeric, 1% tolerance |
 | `structured` | Answer through `response_format: json_schema` (strict) | Schema validation + content |
 | `text_ops` | Apply 1–4 character-level transformations (Caesar shift, reverse letters/words, swap letters, uppercase vowels, …) to invented words | Exact text; partial credit per word |
 | `vision` | Images drawn on the fly: OCR of an invented product label (current vs. recalled lot), reading an unlabeled bar chart, counting shapes, table lookup + column sum | Field-by-field JSON |
 | `long_context` | 32K–96K-token documents: follow a 5–10 hop variable chain among decoys that branch off the real chain, or list valid codes after a revocation | Exact value / set |
 
-The overall score is the **average of the category scores** (each category weighs the same). Each category score is the mean partial credit; the *strict pass* rate counts only fully correct items.
+The overall score is the **average of the category scores** (each category weighs the same). Each category score is the mean partial credit; the *strict pass* rate counts only fully correct items. In the `hard` profile there is no partial credit: an item counts only when it is fully correct, except in `policy`, where each of the 8 cases counts.
 
 ## Quick start
 
@@ -53,7 +55,7 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--profile` | `quick` | `smoke` (17 easy items, ~2 min) · `quick` (67 items, weighted to the hard levels) · `standard` (134 items, adds a 96K-token test) |
+| `--profile` | `quick` | `smoke` (17 easy items, ~2 min) · `quick` (67 items, weighted to the hard levels) · `standard` (134 items, adds a 96K-token test) · `hard` (30 items, seven categories, strict grading; see below) |
 | `--reasoning-effort` | `medium` | `low` / `medium` / `high` / `xhigh` / `none`, or `''` to send nothing. Compare models at the same effort. |
 | `--effort-mode` | `field` | Send it as top-level `reasoning_effort`, in `chat_template_kwargs`, or `both` (llama.cpp accepts both; some proxies reject `both`) |
 | `--seed` | `2027` | Same seed = same tasks for every model. New seed = fresh, never-seen tasks. |
@@ -67,6 +69,23 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 | `--no-vision` | off | Skip the vision category for text-only endpoints (if images are rejected the category shows n/a and is left out of the overall score) |
 | `--meta KEY=VALUE` | – | Run details shown in the report (repeatable): engine, quant, GPU, server-side sampling… |
 | `--notes` | – | Free-text notes shown in the report |
+
+## The `hard` profile
+
+On `quick`, strong models get most items right and their scores bunch together. `hard` keeps only categories meant to tell them apart (`policy`, `regex`, `code`, `instruction`, `tools`, `state`, `text_ops`) at their highest level:
+
+```bash
+./run.sh --profile hard --url http://localhost:8080/v1 --key YOUR_KEY --model my-model --name my-model-hard
+```
+
+- Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
+- The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). It is meant for large gaps; for close calls, repeat with another `--seed`.
+- Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
+- Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default).
+
+## Margin of error
+
+Reports show the overall score as `92.7 ± 7.4`. The margin is a 95% interval for the luck of which items were drawn. When two or more runs are compared, a table states whether each difference is **clear** (p < 0.05) or **within noise**, using a paired sign-flip permutation test on the items both runs answered. With few items in dispute nothing can be called clear: it takes at least 6 differing items, and with exactly 6 all must favor the same run. The margin does not cover differences between servers, quantizations or sampling settings.
 
 ## Metrics
 
