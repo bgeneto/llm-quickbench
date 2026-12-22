@@ -405,7 +405,8 @@ def _rule_texts(cfg):
                       f"{p['hf']} credits, unless the shipment is insured.")
     if has("REPEAT"):
         t["REPEAT"] = ("Repeat customers. If an earlier case in the list by the same customer was accepted (not refused), the base "
-                       f"fee of this shipment, after any doubling, is reduced by a flat {p['rep']} credits. This is a flat "
+                       "fee of this shipment" + (", after any doubling," if has("GOODSDBL") else "")
+                       + f" is reduced by a flat {p['rep']} credits. This is a flat "
                        f"amount, not a percentage discount, so {R('ROUND')} does not concern it.")
     st = []
     info = [f"the violations on record ({R('RECORD')})"]
