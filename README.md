@@ -63,7 +63,7 @@ Instead of flags you can export `QB_URL`, `QB_KEY` and `QB_MODEL`.
 | `--categories` | all | e.g. `--categories code,logic,tools` |
 | `--long-tokens` | profile | e.g. `--long-tokens 16000,64000`, or `0` to skip long context |
 | `--max-tokens` | `16384` | Answers cut off by this limit count as wrong and are flagged as truncated |
-| `--temperature` | `0` | |
+| `--temperature` | `0` | Some reasoning models loop at 0. If answers are truncated, open them: repeated text means a loop, and a second run at the recommended temperature is worth it |
 | `--top-p` | – | Omitted unless given, so the server's (or model's) default applies |
 | `--extra-body` | – | JSON merged into every request, e.g. `'{"top_k":1}'` |
 | `--no-vision` | off | Skip the vision category for text-only endpoints (if images are rejected the category shows n/a and is left out of the overall score) |
@@ -79,7 +79,7 @@ On `quick`, strong models get most items right and their scores bunch together. 
 ```
 
 - Grading is stricter than on `quick`, so the two scores must not be compared: compare `hard` runs with `hard` runs, at the same seed.
-- The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). It is meant for large gaps; for close calls, repeat with another `--seed`.
+- The profile is short, so its margin of error is wide (roughly ±11 to ±17 points). One run is enough for large gaps; for close models, run the same four seeds on both and pool them. [What the first real runs taught us](docs/hard-profile-findings.md) shows how, along with what each category separates and the pitfalls to avoid.
 - Items may use up to `--max-tokens` output tokens (16,384 by default, reasoning included); `text_ops` is capped at 8,192. Use the same value for every model. Check the *Truncated* row: if a model is cut off often, its score measures verbosity too.
 - Some servers end the reasoning early to leave room for the answer, and such items do not count as truncated. Strata, for example, stops it at 75% of `max_tokens` (12,288 by default).
 
@@ -125,7 +125,7 @@ Both are strong 30B-class models, so most categories saturate; the differences s
 ## Notes
 
 - **Reasoning models are graded on the visible answer only.** `<think>` blocks and `reasoning_content` are ignored by the graders.
-- **Same seed, same tasks.** Item generation is fully deterministic for a given seed and profile. Model outputs at temperature 0 are close to, but not always exactly, repeatable: batching and speculative decoding can flip a borderline item between runs, so treat differences of one or two items as noise.
+- **Same seed, same tasks.** Item generation is fully deterministic for a given seed and profile. Model outputs at temperature 0 are close to, but not always exactly, repeatable: batching and speculative decoding can flip a borderline item between runs, so treat differences of one or two items as noise. On `hard`, 7 of 30 items changed between two servers running the same model, while the overall score moved by only 0.4 points.
 - **The HTML report** has an editable *Run details* panel per run (your own fields plus notes). Edits are kept in the browser; **Download edited report** saves a copy with them baked in. Every request parameter the suite sends is recorded automatically, and llama.cpp servers also report their build, slots and context.
 - Results from different `--reasoning-effort` values, sampling settings or quantizations are different runs: name them accordingly (e.g. `qwen4-iq4xs-high`).
 - `python3 tests/selftest.py` checks that every grader accepts a correct answer and rejects a wrong one.
